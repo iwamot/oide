@@ -17,7 +17,7 @@ export function interpretContents(data: unknown): ReadResult {
   }
 
   const file = asFileContent(data);
-  if (!file || file.type !== "file") {
+  if (file?.type !== "file") {
     return { kind: "absent" };
   }
   if (file.encoding !== "base64") {

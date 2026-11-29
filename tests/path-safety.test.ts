@@ -34,7 +34,7 @@ describe("isUnsafePath", () => {
 
   test("rejects absolute paths and parent-directory components at every position", () => {
     for (const parts of [[], ...relativePaths]) {
-      expect(isUnsafePath("/" + parts.join("/"))).toBe(true);
+      expect(isUnsafePath(`/${parts.join("/")}`)).toBe(true);
       for (let i = 0; i <= parts.length; i++)
         for (const parent of [[".."], ["..", ".."]]) {
           const unsafe = [
