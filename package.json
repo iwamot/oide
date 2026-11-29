@@ -24,8 +24,8 @@
   },
   "scripts": {
     "build": "bun build src/main.ts --outfile dist/index.js --target node",
-    "check": "biome check",
-    "check:write": "biome check --write",
+    "check": "biome check --error-on-warnings",
+    "check:write": "biome check --write --error-on-warnings",
     "prune": "pnpm-override-prune --fix",
     "typecheck": "tsc --noEmit",
     "test": "bun test --coverage --coverage-reporter=lcov --coverage-reporter=text"
