@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { warning } from "./actions.ts";
 import { interpretContents, type ReadResult } from "./contents.ts";
 import { rateLimitDecision } from "./rate-limit.ts";
@@ -59,7 +60,7 @@ export async function readSourceFile(
       );
     }
     warning(`GitHub API rate limited; retrying in ${Math.ceil(delay / 1000)}s`);
-    await new Promise((resolve) => setTimeout(resolve, delay));
+    await sleep(delay);
     waited += delay;
   }
   if (res.status === 404) return { kind: "absent" };

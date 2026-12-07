@@ -27,6 +27,9 @@ function escapeData(value) {
   return value.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 }
 
+// src/github.ts
+import { setTimeout as sleep } from "node:timers/promises";
+
 // src/contents.ts
 function interpretContents(data) {
   if (Array.isArray(data)) {
@@ -176,7 +179,7 @@ async function readSourceFile(repo, ref, path, token) {
       throw new Error(`GitHub API rate limited for ${repo}@${ref}:${path}; retry after ${Math.ceil(delay / 1000)}s${authHint}`);
     }
     warning(`GitHub API rate limited; retrying in ${Math.ceil(delay / 1000)}s`);
-    await new Promise((resolve) => setTimeout(resolve, delay));
+    await sleep(delay);
     waited += delay;
   }
   if (res.status === 404)
