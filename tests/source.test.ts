@@ -1,166 +1,164 @@
 import { describe, expect, test } from "bun:test";
-import { parseSource, parseSources, splitRepo } from "../src/source.ts";
+import {
+  type ParsedSources,
+  parseSource,
+  parseSources,
+  type Source,
+  splitRepo,
+} from "../src/source.ts";
 
 const formatError = (line: string) => ({
   ok: false as const,
   error: `each source must be in 'org/repo@ref' or 'org/repo@ref Oidefile' format, got: ${line}`,
 });
 
+// The parts a source line is written with. A name may hold an `@` or a
+// `/`, a ref neither an `@` nor whitespace, and an Oidefile anything but
+// whitespace.
+const OWNERS = ["org", "o-1", "Org.x"];
+const NAMES = ["repo", "r.e_p-o", "repo@weird", "sub/repo"];
+const REFS = ["v1.0.0", "main", "0123abc", "feat/x", "a#b"];
+const OIDEFILES = [
+  null,
+  "Oidefile",
+  ".github/Oidefile.other",
+  "Oidefile#1",
+  "@x",
+];
+// What separates the fields, and what may surround the line.
+const SEPARATORS = [" ", "\t  ", "\t"];
+const PADS = ["", " ", "\t "];
+
+function* lines(): Generator<[string, Source]> {
+  for (const owner of OWNERS) {
+    for (const name of NAMES) {
+      for (const ref of REFS) {
+        for (const oidefile of OIDEFILES) {
+          for (const separator of SEPARATORS) {
+            for (const pad of PADS) {
+              const target = `${owner}/${name}@${ref}`;
+              const fields =
+                oidefile === null ? target : `${target}${separator}${oidefile}`;
+              yield [
+                `${pad}${fields}${pad}`,
+                { repo: `${owner}/${name}`, ref, oidefile },
+              ];
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 describe("parseSource", () => {
-  test("parses org/repo@ref", () => {
-    expect(parseSource("org/repo@v1.0.0")).toEqual({
-      ok: true,
-      repo: "org/repo",
-      ref: "v1.0.0",
-      oidefile: null,
-    });
+  test("reads back the parts a line was written with", () => {
+    let count = 0;
+    for (const [line, source] of lines()) {
+      expect(parseSource(line)).toEqual({ ok: true, ...source });
+      count++;
+    }
+    expect(count).toBeGreaterThan(1000);
   });
 
-  test("parses an Oidefile after the source", () => {
-    expect(parseSource("org/repo@v1.0.0 .github/Oidefile.other")).toEqual({
-      ok: true,
-      repo: "org/repo",
-      ref: "v1.0.0",
-      oidefile: ".github/Oidefile.other",
-    });
+  test("refuses a target missing any part, naming the line", () => {
+    // Owner, name, the slash between them, and the ref after an `@`: a
+    // target is read only when it has all of them.
+    for (const owner of ["", "org"]) {
+      for (const slash of [false, true]) {
+        for (const name of ["", "repo"]) {
+          for (const at of [false, true]) {
+            for (const ref of ["", "v1.0.0"]) {
+              const target = `${owner}${slash ? "/" : ""}${name}${at ? `@${ref}` : ""}`;
+              if (owner && slash && name && at && ref) {
+                expect(parseSource(target).ok).toBe(true);
+                continue;
+              }
+              for (const line of [target, `${target} Oidefile`]) {
+                expect(parseSource(line)).toEqual(formatError(line));
+              }
+            }
+          }
+        }
+      }
+    }
   });
 
-  test("takes any run of whitespace as the separator", () => {
-    expect(parseSource("org/repo@v1.0.0\t  Oidefile")).toEqual({
-      ok: true,
-      repo: "org/repo",
-      ref: "v1.0.0",
-      oidefile: "Oidefile",
-    });
+  test("refuses an empty owner even when the name holds a slash", () => {
+    for (const line of ["/sub/repo@v1.0.0", "/repo/@v1.0.0"]) {
+      expect(parseSource(line)).toEqual(formatError(line));
+    }
   });
 
-  test("ref may be a commit SHA or branch", () => {
-    expect(parseSource("org/repo@main")).toEqual({
-      ok: true,
-      repo: "org/repo",
-      ref: "main",
-      oidefile: null,
-    });
-  });
-
-  test("splits on the last @ so the repo half may contain none", () => {
-    expect(parseSource("org/repo@weird@ref")).toEqual({
-      ok: true,
-      repo: "org/repo@weird",
-      ref: "ref",
-      oidefile: null,
-    });
-  });
-
-  test("rejects a third field", () => {
-    expect(parseSource("org/repo@v1.0.0 Oidefile extra")).toEqual(
-      formatError("org/repo@v1.0.0 Oidefile extra"),
-    );
-  });
-
-  test("rejects input without @", () => {
-    expect(parseSource("org/repo")).toEqual(formatError("org/repo"));
-  });
-
-  test("rejects missing repo", () => {
-    expect(parseSource("@v1.0.0")).toEqual(formatError("@v1.0.0"));
-  });
-
-  test("rejects missing ref", () => {
-    expect(parseSource("org/repo@")).toEqual(formatError("org/repo@"));
-  });
-
-  test("rejects a repo half without an owner/name slash", () => {
-    expect(parseSource("justrepo@v1.0.0")).toEqual(
-      formatError("justrepo@v1.0.0"),
-    );
-  });
-
-  test("rejects an empty owner", () => {
-    expect(parseSource("/repo@v1.0.0")).toEqual(formatError("/repo@v1.0.0"));
-  });
-
-  test("rejects an empty name", () => {
-    expect(parseSource("org/@v1.0.0")).toEqual(formatError("org/@v1.0.0"));
+  test("refuses a line with more than two fields, naming the line", () => {
+    for (const separator of SEPARATORS) {
+      const line = `org/repo@v1.0.0${separator}Oidefile${separator}extra`;
+      expect(parseSource(line)).toEqual(formatError(line));
+    }
   });
 });
 
 describe("parseSources", () => {
-  test("parses one source per line, in order", () => {
-    expect(
-      parseSources(
-        "org/template@v1.0.0\norg/other@v2.0.0 .github/Oidefile.other\n",
-      ),
-    ).toEqual({
-      ok: true,
-      sources: [
-        { repo: "org/template", ref: "v1.0.0", oidefile: null },
-        {
-          repo: "org/other",
-          ref: "v2.0.0",
-          oidefile: ".github/Oidefile.other",
-        },
-      ],
-    });
-  });
+  // Lines an input may hold, with the source each one names: undefined for
+  // a line that names none, and null for one that cannot be read.
+  const LINES: [string, Source | null | undefined][] = [
+    [
+      "org/template@v1.0.0",
+      { repo: "org/template", ref: "v1.0.0", oidefile: null },
+    ],
+    [
+      "  org/other@v2.0.0\t.github/Oidefile#1  ",
+      { repo: "org/other", ref: "v2.0.0", oidefile: ".github/Oidefile#1" },
+    ],
+    ["# renovate: datasource=github-tags depName=org/repo", undefined],
+    ["  # indented comment", undefined],
+    ["", undefined],
+    ["   ", undefined],
+    ["broken", null],
+    [" org/repo@ ", null],
+  ];
 
-  test("ignores blank lines and surrounding whitespace", () => {
-    expect(parseSources("\n  org/repo@v1.0.0  \n\n")).toEqual({
-      ok: true,
-      sources: [{ repo: "org/repo", ref: "v1.0.0", oidefile: null }],
-    });
-  });
-
-  test("ignores comment lines", () => {
-    expect(
-      parseSources(
-        "# renovate: datasource=github-tags depName=org/repo\norg/repo@v1.0.0",
-      ),
-    ).toEqual({
-      ok: true,
-      sources: [{ repo: "org/repo", ref: "v1.0.0", oidefile: null }],
-    });
-  });
-
-  test("takes a # only at the start of a line as a comment", () => {
-    expect(parseSources("org/repo@v1.0.0 .github/Oidefile#1")).toEqual({
-      ok: true,
-      sources: [
-        { repo: "org/repo", ref: "v1.0.0", oidefile: ".github/Oidefile#1" },
-      ],
-    });
-  });
-
-  test("rejects empty input", () => {
-    expect(parseSources("   \n\n")).toEqual({
-      ok: false,
-      error: "sources input is required",
-    });
-  });
-
-  test("rejects input that is only comments", () => {
-    expect(parseSources("# nothing here\n")).toEqual({
-      ok: false,
-      error: "sources input is required",
-    });
-  });
-
-  test("reports the offending line", () => {
-    expect(parseSources("org/repo@v1.0.0\nbroken")).toEqual(
-      formatError("broken"),
-    );
+  test("reads one source per line in order, or names the first broken line", () => {
+    for (const size of [0, 1, 2, 3]) {
+      for (const picked of sequences(LINES, size)) {
+        for (const newline of ["\n", "\r\n"]) {
+          for (const end of ["", newline]) {
+            const input = picked.map(([line]) => line).join(newline) + end;
+            const broken = picked.find(([, source]) => source === null);
+            const sources = picked.flatMap(([, source]) =>
+              source ? [source] : [],
+            );
+            const expected: ParsedSources = broken
+              ? formatError(broken[0].trim())
+              : sources.length === 0
+                ? { ok: false, error: "sources input is required" }
+                : { ok: true, sources };
+            expect(parseSources(input)).toEqual(expected);
+          }
+        }
+      }
+    }
   });
 });
 
 describe("splitRepo", () => {
-  test("splits owner and name", () => {
-    expect(splitRepo("org/repo")).toEqual({ owner: "org", name: "repo" });
-  });
-
-  test("keeps the rest of the path in name", () => {
-    expect(splitRepo("org/sub/repo")).toEqual({
-      owner: "org",
-      name: "sub/repo",
-    });
+  test("splits at the first slash, the rest of the path in name", () => {
+    for (const owner of OWNERS) {
+      for (const name of NAMES) {
+        expect(splitRepo(`${owner}/${name}`)).toEqual({ owner, name });
+      }
+    }
   });
 });
+
+function* sequences<T>(items: T[], size: number): Generator<T[]> {
+  if (size === 0) {
+    yield [];
+    return;
+  }
+  for (const rest of sequences(items, size - 1)) {
+    for (const item of items) {
+      yield [...rest, item];
+    }
+  }
+}
