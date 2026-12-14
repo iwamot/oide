@@ -7,8 +7,7 @@ export type RateLimitResponse = {
 };
 
 type RetryDecision =
-  | { kind: "proceed" }
-  | { kind: "retry" | "stop"; delay: number };
+  { kind: "proceed" } | { kind: "retry" | "stop"; delay: number };
 
 /** Decide using response data and explicit time; no requests or waiting occur here. */
 export function rateLimitDecision(
