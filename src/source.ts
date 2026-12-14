@@ -2,12 +2,10 @@
 export type Source = { repo: string; ref: string; oidefile: string | null };
 
 export type ParsedSource =
-  | ({ ok: true } & Source)
-  | { ok: false; error: string };
+  ({ ok: true } & Source) | { ok: false; error: string };
 
 export type ParsedSources =
-  | { ok: true; sources: Source[] }
-  | { ok: false; error: string };
+  { ok: true; sources: Source[] } | { ok: false; error: string };
 
 /**
  * Parse the `sources` input into one entry per line, in the order given.

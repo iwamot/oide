@@ -8,8 +8,7 @@ import { isSelfListed, shouldSelfSkip } from "./plan.ts";
 import { parseSources, type Source } from "./source.ts";
 
 type PullResult =
-  | { ok: true; pulled: number; skipped: number }
-  | { ok: false; error: string };
+  { ok: true; pulled: number; skipped: number } | { ok: false; error: string };
 
 async function main(): Promise<void> {
   const parsed = parseSources(getInput("sources"));
@@ -115,8 +114,7 @@ async function pullSource(
 }
 
 type ResolvedOidefile =
-  | { ok: true; path: string }
-  | { ok: false; error: string };
+  { ok: true; path: string } | { ok: false; error: string };
 
 /**
  * Locate the Oidefile for one source: the path it named, or the first
