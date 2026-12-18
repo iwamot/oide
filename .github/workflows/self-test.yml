@@ -103,7 +103,7 @@ jobs:
           echo "README.md" > "$workdir/Oidefile"
           output=$(GITHUB_WORKSPACE="$workdir" node dist/index.js)
           echo "$output"
-          if ! echo "$output" | grep -q "self-skip"; then
+          if ! grep -q "self-skip" <<<"$output"; then
             echo "::error::self-skip notice not emitted"
             exit 1
           fi
@@ -126,7 +126,7 @@ jobs:
         run: |
           output=$(node dist/index.js)
           echo "$output"
-          if ! echo "$output" | grep -q "self-skip"; then
+          if ! grep -q "self-skip" <<<"$output"; then
             echo "::error::self-skip notice not emitted"
             exit 1
           fi
