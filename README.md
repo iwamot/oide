@@ -75,6 +75,8 @@ For each source, in the order listed:
 2. Read the source's Oidefile — the one it named, or the first candidate present.
 3. For each listed file, read it from source at `ref` via the GitHub Contents API and write it into the workspace. Files absent from source are skipped, as are files over the API's 1 MB inline limit.
 
+A file taken off the source's Oidefile stays in the consumer until you delete it there.
+
 ## Private source repositories
 
 To pull from a private source, pass a token with `contents:read` access on the source:
@@ -146,11 +148,6 @@ Renovate's [`customManagers:githubActionsVersions`](https://docs.renovatebot.com
 ## Rate limits
 
 Rate-limited source reads respect `Retry-After` and `X-RateLimit-Reset`, with at most two retries and 60 seconds of total waiting per file. Longer limits fail immediately with a suggested wait; permission errors are not retried.
-
-## Out of scope
-
-- PR creation
-- Deletion of files removed from source's `Oidefile`
 
 ## License
 
