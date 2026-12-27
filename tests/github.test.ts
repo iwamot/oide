@@ -2,19 +2,23 @@ import { describe, expect, test } from "bun:test";
 import { sourceRequest } from "../src/github.ts";
 
 describe("sourceRequest", () => {
-  test("anonymous reads omit Authorization", () => {
-    const { headers } = sourceRequest("org/repo", "main", "README.md", "");
-    expect(headers).not.toHaveProperty("Authorization");
-    expect(headers.Accept).toBe("application/vnd.github+json");
-  });
-  test("authenticated reads send the supplied token", () => {
-    const { headers } = sourceRequest(
-      "org/repo",
-      "main",
-      "README.md",
-      "test-token",
-    );
-    expect(headers.Authorization).toBe("Bearer test-token");
+  test("sends the token as given and no Authorization without one, whatever is read", () => {
+    const [anonymous, ...authenticated] = ["", "test-token", "ghs_a.b-c", "0"];
+    for (const repo of ["org/repo", "Org.x/r.e_p-o"])
+      for (const ref of ["main", "feature/a+b"])
+        for (const path of ["README.md", "docs/日本語.md"]) {
+          const plain = sourceRequest(repo, ref, path, anonymous);
+          expect(plain.url).toStartWith(
+            `https://api.github.com/repos/${repo}/contents/`,
+          );
+          expect(plain.headers).not.toHaveProperty("Authorization");
+          expect(plain.headers.Accept).toBe("application/vnd.github+json");
+          for (const token of authenticated)
+            expect(sourceRequest(repo, ref, path, token)).toEqual({
+              url: plain.url,
+              headers: { ...plain.headers, Authorization: `Bearer ${token}` },
+            });
+        }
   });
   test("preserves path components and refs without creating extra URL parameters", () => {
     const names = [

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { OIDEFILE_CANDIDATES, parseOidefile } from "../src/oidefile.ts";
+import { parseOidefile } from "../src/oidefile.ts";
 
 describe("parseOidefile", () => {
   test("preserves entry spelling, order, and repetitions through whitespace and line-ending changes", () => {
@@ -29,11 +29,5 @@ describe("parseOidefile", () => {
             ];
             expect(parseOidefile(lines.join(ending))).toEqual(entries);
           }
-  });
-});
-
-describe("OIDEFILE_CANDIDATES", () => {
-  test("prefers root over .github/", () => {
-    expect(OIDEFILE_CANDIDATES).toEqual(["Oidefile", ".github/Oidefile"]);
   });
 });

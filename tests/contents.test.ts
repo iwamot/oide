@@ -36,27 +36,39 @@ describe("interpretContents", () => {
     }
   });
 
-  test("treats a directory listing (array) as absent", () => {
-    expect(interpretContents([{ type: "file" }])).toEqual({ kind: "absent" });
-  });
-
-  test("treats a non-file entry as absent", () => {
-    expect(
-      interpretContents({ type: "symlink", encoding: "base64", content: "" }),
-    ).toEqual({ kind: "absent" });
-  });
-
-  test("treats a non-base64 (oversized) file as too-large", () => {
-    expect(
-      interpretContents({ type: "file", encoding: "none", content: "" }),
-    ).toEqual({ kind: "too-large" });
-  });
-
-  test("treats a malformed body as absent", () => {
-    expect(interpretContents(null)).toEqual({ kind: "absent" });
-    expect(interpretContents({ type: "file" })).toEqual({ kind: "absent" });
-    expect(interpretContents({ type: 1, encoding: 2, content: 3 })).toEqual({
-      kind: "absent",
-    });
+  test("tells files it can read from ones too large, and everything else as absent", () => {
+    // Each field as a value of the right type, a wrong type, or left out.
+    const types = ["file", "dir", "symlink", "submodule", "", 1, null];
+    const encodings = ["base64", "none", "", 2, null];
+    const contents = ["aGk=", "", 3, null];
+    const absentField = Symbol("absent");
+    for (const type of [...types, absentField]) {
+      for (const encoding of [...encodings, absentField]) {
+        for (const content of [...contents, absentField]) {
+          const body = Object.fromEntries(
+            Object.entries({ type, encoding, content, size: 2 }).filter(
+              ([, value]) => value !== absentField,
+            ),
+          );
+          const complete =
+            type === "file" &&
+            typeof encoding === "string" &&
+            typeof content === "string";
+          const kind = !complete
+            ? "absent"
+            : encoding === "base64"
+              ? "file"
+              : "too-large";
+          expect(interpretContents(body).kind).toBe(kind);
+          // A directory listing holds entries like these, and is no file.
+          for (const listing of [[body], [body, body]]) {
+            expect(interpretContents(listing)).toEqual({ kind: "absent" });
+          }
+        }
+      }
+    }
+    for (const body of [null, undefined, [], "file", 1, true, {}]) {
+      expect(interpretContents(body)).toEqual({ kind: "absent" });
+    }
   });
 });
