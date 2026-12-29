@@ -43,9 +43,9 @@ export function parseSources(input: string): ParsedSources {
 
 /**
  * Parse one `sources` line (`org/repo@ref` or `org/repo@ref Oidefile`).
- * The ref is everything after the last `@` of the first field, so it never
- * swallows an `@` that belongs to the repo half. The repo half must be
- * `owner/name` with both sides present.
+ * The ref is everything after the first `@`: a repository's name cannot
+ * hold one, while a tag can, as in `@scope/package@1.0.0`. The repo half
+ * must be `owner/name` with both sides present.
  */
 export function parseSource(line: string): ParsedSource {
   const fields = line.split(/\s+/).filter((field) => field.length > 0);
@@ -55,7 +55,7 @@ export function parseSource(line: string): ParsedSource {
   }
   const oidefile = fields[1] ?? null;
 
-  const at = target.lastIndexOf("@");
+  const at = target.indexOf("@");
   if (at === -1) {
     return formatError(line);
   }
