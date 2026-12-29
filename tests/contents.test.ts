@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { asFileContent, interpretContents } from "../src/contents.ts";
+import {
+  asFileContent,
+  interpretContents,
+  skipReason,
+} from "../src/contents.ts";
 
 describe("interpretContents", () => {
   test("restores every byte regardless of base64 line wrapping without changing the response", () => {
@@ -95,6 +99,28 @@ describe("asFileContent", () => {
     }
     for (const body of [null, undefined, "file", 1, true, [], {}]) {
       expect(asFileContent(body)).toBeNull();
+    }
+  });
+});
+
+describe("skipReason", () => {
+  test("names the file and tells the reasons apart, the size limit only for a large file", () => {
+    for (const entry of [
+      "LICENSE",
+      "dir/space name.txt",
+      "../outside",
+      "資料/設定.json",
+    ]) {
+      const invalid = skipReason(entry, "invalid");
+      const absent = skipReason(entry, "absent");
+      const tooLarge = skipReason(entry, "too-large");
+      const all = [invalid, absent, tooLarge];
+      expect(new Set(all).size).toBe(all.length);
+      for (const reason of all) {
+        expect(reason).toContain("skipping");
+        expect(reason).toEndWith(entry);
+        expect(reason.includes("1MB")).toBe(reason === tooLarge);
+      }
     }
   });
 });

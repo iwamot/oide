@@ -1,6 +1,6 @@
 // src/main.ts
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join as join2 } from "node:path";
 
 // src/actions.ts
 function getInput(name) {
@@ -26,9 +26,6 @@ function write(line) {
 function escapeData(value) {
   return value.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 }
-
-// src/github.ts
-import { setTimeout as sleep } from "node:timers/promises";
 
 // src/contents.ts
 function interpretContents(data) {
@@ -57,6 +54,17 @@ function asFileContent(data) {
   }
   return { type, encoding, content };
 }
+function skipReason(entry, kind) {
+  const reasons = {
+    invalid: "invalid path",
+    absent: "not in source tree",
+    "too-large": "too large for the Contents API (>1MB)"
+  };
+  return `${reasons[kind]}, skipping: ${entry}`;
+}
+
+// src/github.ts
+import { setTimeout as sleep } from "node:timers/promises";
 
 // src/rate-limit.ts
 function rateLimitDecision(response, now, attempt, waited) {
@@ -90,6 +98,10 @@ function rateLimitDelay({ status, retryAfter, remaining, reset, body }, now) {
     }
   }
   return 60000;
+}
+function stopMessage(source, delay, hasToken) {
+  const authHint = hasToken ? "" : "; pass the token input to use the authenticated quota";
+  return `GitHub API rate limited for ${source}; retry after ${Math.ceil(delay / 1000)}s${authHint}`;
 }
 
 // src/source.ts
@@ -175,8 +187,7 @@ async function readSourceFile(repo, ref, path, token) {
       break;
     const { delay } = decision;
     if (decision.kind === "stop") {
-      const authHint = token ? "" : "; pass the token input to use the authenticated quota";
-      throw new Error(`GitHub API rate limited for ${repo}@${ref}:${path}; retry after ${Math.ceil(delay / 1000)}s${authHint}`);
+      throw new Error(stopMessage(`${repo}@${ref}:${path}`, delay, token !== ""));
     }
     warning(`GitHub API rate limited; retrying in ${Math.ceil(delay / 1000)}s`);
     await sleep(delay);
@@ -191,7 +202,14 @@ async function readSourceFile(repo, ref, path, token) {
 }
 
 // src/oidefile.ts
-var OIDEFILE_CANDIDATES = ["Oidefile", ".github/Oidefile"];
+import { join } from "node:path";
+function oidefileCandidates(named) {
+  return named === null ? ["Oidefile", ".github/Oidefile"] : [named];
+}
+function oidefileNotFoundMessage(workspace, candidates) {
+  const places = candidates.map((candidate) => join(workspace, candidate));
+  return `Oidefile not found at ${places.join(" or ")}`;
+}
 function parseOidefile(text) {
   return text.split(`
 `).map((line) => line.trim()).filter((line) => line.length > 0);
@@ -246,7 +264,7 @@ async function pullSource(source, workspace, token) {
   if (!oidefileRel.ok) {
     return oidefileRel;
   }
-  const initial = parseOidefile(readFileSync(join(workspace, oidefileRel.path), "utf8"));
+  const initial = parseOidefile(readFileSync(join2(workspace, oidefileRel.path), "utf8"));
   info(`Fetching ${sourceRepo} @ ${sourceRef} (${oidefileRel.path}) ...`);
   let pulled = 0;
   let skipped = 0;
@@ -266,19 +284,9 @@ async function pullSource(source, workspace, token) {
     if (oidefilePulled && isSelfEntry(entry, oidefileRel.path)) {
       continue;
     }
-    if (isUnsafePath(entry)) {
-      warning(`invalid path, skipping: ${entry}`);
-      skipped++;
-      continue;
-    }
-    const result = await readSourceFile(sourceRepo, sourceRef, entry, token);
-    if (result.kind === "absent") {
-      warning(`not in source tree, skipping: ${entry}`);
-      skipped++;
-      continue;
-    }
-    if (result.kind === "too-large") {
-      warning(`too large for the Contents API (>1MB), skipping: ${entry}`);
+    const result = isUnsafePath(entry) ? { kind: "invalid" } : await readSourceFile(sourceRepo, sourceRef, entry, token);
+    if (result.kind !== "file") {
+      warning(skipReason(entry, result.kind));
       skipped++;
       continue;
     }
@@ -289,31 +297,15 @@ async function pullSource(source, workspace, token) {
   return { ok: true, pulled, skipped };
 }
 function resolveOidefile(workspace, named) {
-  if (named !== null) {
-    if (isUnsafePath(named)) {
-      return { ok: false, error: `invalid Oidefile path: ${named}` };
-    }
-    if (!existsSync(join(workspace, named))) {
-      return {
-        ok: false,
-        error: `Oidefile not found at ${join(workspace, named)}`
-      };
-    }
-    return { ok: true, path: named };
+  if (named !== null && isUnsafePath(named)) {
+    return { ok: false, error: `invalid Oidefile path: ${named}` };
   }
-  for (const candidate of OIDEFILE_CANDIDATES) {
-    if (existsSync(join(workspace, candidate))) {
-      return { ok: true, path: candidate };
-    }
-  }
-  const [root, nested] = OIDEFILE_CANDIDATES;
-  return {
-    ok: false,
-    error: `Oidefile not found at ${join(workspace, root)} or ${join(workspace, nested)}`
-  };
+  const candidates = oidefileCandidates(named);
+  const path = candidates.find((candidate) => existsSync(join2(workspace, candidate)));
+  return path === undefined ? { ok: false, error: oidefileNotFoundMessage(workspace, candidates) } : { ok: true, path };
 }
 function writeWorkspaceFile(workspace, rel, content) {
-  const dest = join(workspace, rel);
+  const dest = join2(workspace, rel);
   mkdirSync(dirname(dest), { recursive: true });
   writeFileSync(dest, content);
 }
