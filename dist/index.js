@@ -66,6 +66,19 @@ function skipReason(entry, kind) {
 // src/github.ts
 import { setTimeout as sleep } from "node:timers/promises";
 
+// src/error-detail.ts
+function errorDetail(error) {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+  const { message, cause } = error;
+  if (!(cause instanceof Error)) {
+    return message;
+  }
+  const code = "code" in cause ? String(cause.code) : "";
+  return `${message}: ${cause.message.trim() || code}`;
+}
+
 // src/rate-limit.ts
 function rateLimitDecision(response, now, attempt, waited) {
   const delay = rateLimitDelay(response, now);
@@ -173,37 +186,48 @@ function sourceRequest(repo, ref, path, token) {
     headers.Authorization = `Bearer ${token}`;
   return { url, headers };
 }
+async function reading(source, answer) {
+  try {
+    return await answer;
+  } catch (cause) {
+    throw new Error(`cannot read ${source}: ${errorDetail(cause)}`, { cause });
+  }
+}
 async function requestContents(repo, ref, path, token) {
   const { url, headers } = sourceRequest(repo, ref, path, token);
+  const source = `${repo}@${ref}:${path}`;
   let waited = 0;
   let res;
   for (let attempt = 0;; attempt++) {
-    res = await fetch(url, { headers });
+    res = await reading(source, fetch(url, { headers }));
     const decision = rateLimitDecision({
       status: res.status,
       retryAfter: res.headers.get("retry-after"),
       remaining: res.headers.get("x-ratelimit-remaining"),
       reset: res.headers.get("x-ratelimit-reset"),
-      body: res.status === 403 ? await res.clone().text() : ""
+      body: res.status === 403 ? await reading(source, res.clone().text()) : ""
     }, Date.now(), attempt, waited);
     if (decision.kind === "proceed")
       break;
     const { delay } = decision;
     if (decision.kind === "stop") {
-      throw new Error(stopMessage(`${repo}@${ref}:${path}`, delay, token !== ""));
+      throw new Error(stopMessage(source, delay, token !== ""));
     }
     warning(`GitHub API rate limited; retrying in ${Math.ceil(delay / 1000)}s`);
     await sleep(delay);
     waited += delay;
   }
   if (!res.ok && res.status !== 404) {
-    throw new Error(`GitHub API ${res.status} ${res.statusText} for ${repo}@${ref}:${path}`);
+    throw new Error(`GitHub API ${res.status} ${res.statusText} for ${source}`);
   }
   return res;
 }
 async function readSourceFile(repo, ref, path, token) {
   const res = await requestContents(repo, ref, path, token);
-  return res.ok ? interpretContents(await res.json()) : { kind: "absent" };
+  if (!res.ok)
+    return { kind: "absent" };
+  const source = `${repo}@${ref}:${path}`;
+  return interpretContents(await reading(source, res.json()));
 }
 async function isSourceReadable(repo, ref, token) {
   return (await requestContents(repo, ref, "", token)).ok;
