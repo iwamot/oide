@@ -27,7 +27,7 @@ export function interpretContents(data: unknown): ReadResult {
   return { kind: "file", content: Buffer.from(file.content, "base64") };
 }
 
-function asFileContent(
+export function asFileContent(
   data: unknown,
 ): { type: string; encoding: string; content: string } | null {
   if (typeof data !== "object" || data === null) {

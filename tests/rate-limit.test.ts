@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { rateLimitDecision } from "../src/rate-limit.ts";
+import { rateLimitDecision, rateLimitDelay } from "../src/rate-limit.ts";
 
 const NOW = 1_000_000;
 const MINUTE = 60_000;
@@ -41,40 +41,64 @@ const BODIES = [
   "API RATE LIMIT exceeded",
 ];
 
+// Every response there is of these, with the wait it asks for: null for one
+// that is no rate limit.
+function* responses() {
+  for (const status of STATUSES) {
+    for (const [retryAfter, asked] of RETRY_AFTERS) {
+      for (const remaining of REMAININGS) {
+        for (const [reset, untilReset] of RESETS) {
+          for (const body of BODIES) {
+            // A 429 is always a limit; a 403 is one when the response says
+            // so, and is otherwise a permission error.
+            const limited =
+              status === 429 ||
+              (status === 403 &&
+                (remaining === "0" ||
+                  retryAfter !== null ||
+                  body.toLowerCase().includes("rate limit")));
+            // Retry-After first, then the reset of a spent hourly quota,
+            // then a minute.
+            const wait =
+              asked ?? (remaining === "0" ? untilReset : null) ?? MINUTE;
+            yield {
+              response: { status, retryAfter, remaining, reset, body },
+              delay: limited ? wait : null,
+            };
+          }
+        }
+      }
+    }
+  }
+}
+
+describe("rateLimitDelay", () => {
+  test("is the wait a rate limit asks for, and none for any other response", () => {
+    let count = 0;
+    for (const { response, delay } of responses()) {
+      expect(rateLimitDelay(response, NOW)).toBe(delay);
+      count++;
+    }
+    expect(count).toBeGreaterThan(1000);
+  });
+});
+
 describe("rateLimitDecision", () => {
   test("waits on a rate limit as long as the response asks, within a budget", () => {
     let count = 0;
-    for (const status of STATUSES) {
-      for (const [retryAfter, asked] of RETRY_AFTERS) {
-        for (const remaining of REMAININGS) {
-          for (const [reset, untilReset] of RESETS) {
-            for (const body of BODIES) {
-              const response = { status, retryAfter, remaining, reset, body };
-              // A 429 is always a limit; a 403 is one when the response
-              // says so, and is otherwise a permission error.
-              const limited =
-                status === 429 ||
-                (status === 403 &&
-                  (remaining === "0" ||
-                    retryAfter !== null ||
-                    body.toLowerCase().includes("rate limit")));
-              // Retry-After first, then the reset of a spent hourly quota,
-              // then a minute.
-              const delay =
-                asked ?? (remaining === "0" ? untilReset : null) ?? MINUTE;
-              for (const attempt of [0, 1, 2, 3]) {
-                for (const waited of [0, 20_000, 20_001, MINUTE]) {
-                  // Two retries at most, and no more than a minute of waiting.
-                  const kind =
-                    attempt >= 2 || waited + delay > MINUTE ? "stop" : "retry";
-                  expect(
-                    rateLimitDecision(response, NOW, attempt, waited),
-                  ).toEqual(limited ? { kind, delay } : { kind: "proceed" });
-                  count++;
-                }
-              }
-            }
+    for (const { response, delay } of responses()) {
+      for (const attempt of [0, 1, 2, 3]) {
+        for (const waited of [0, 20_000, 20_001, MINUTE]) {
+          const found = rateLimitDecision(response, NOW, attempt, waited);
+          count++;
+          if (delay === null) {
+            expect(found).toEqual({ kind: "proceed" });
+            continue;
           }
+          // Two retries at most, and no more than a minute of waiting.
+          const kind =
+            attempt >= 2 || waited + delay > MINUTE ? "stop" : "retry";
+          expect(found).toEqual({ kind, delay });
         }
       }
     }

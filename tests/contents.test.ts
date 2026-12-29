@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { interpretContents } from "../src/contents.ts";
+import { asFileContent, interpretContents } from "../src/contents.ts";
 
 describe("interpretContents", () => {
   test("restores every byte regardless of base64 line wrapping without changing the response", () => {
@@ -69,6 +69,32 @@ describe("interpretContents", () => {
     }
     for (const body of [null, undefined, [], "file", 1, true, {}]) {
       expect(interpretContents(body)).toEqual({ kind: "absent" });
+    }
+  });
+});
+
+describe("asFileContent", () => {
+  test("gives the three fields of a body where each is a string, and nothing else", () => {
+    const absentField = Symbol("absent");
+    const fields = ["", "file", "aGk=", 1, null, [], absentField];
+    for (const type of fields) {
+      for (const encoding of fields) {
+        for (const content of fields) {
+          const given = Object.entries({ type, encoding, content }).filter(
+            ([, value]) => value !== absentField,
+          );
+          const body = { ...Object.fromEntries(given), size: 2, sha: "0" };
+          const complete =
+            given.length === 3 &&
+            given.every(([, value]) => typeof value === "string");
+          expect<unknown>(asFileContent(body)).toEqual(
+            complete ? { type, encoding, content } : null,
+          );
+        }
+      }
+    }
+    for (const body of [null, undefined, "file", 1, true, [], {}]) {
+      expect(asFileContent(body)).toBeNull();
     }
   });
 });

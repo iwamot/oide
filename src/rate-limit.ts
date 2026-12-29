@@ -24,7 +24,7 @@ export function rateLimitDecision(
   };
 }
 
-function rateLimitDelay(
+export function rateLimitDelay(
   { status, retryAfter, remaining, reset, body }: RateLimitResponse,
   now: number,
 ): number | null {
