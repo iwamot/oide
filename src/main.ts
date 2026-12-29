@@ -4,7 +4,7 @@ import { getInput, info, notice, setFailed, warning } from "./actions.ts";
 import { readSourceFile } from "./github.ts";
 import { OIDEFILE_CANDIDATES, parseOidefile } from "./oidefile.ts";
 import { isUnsafePath } from "./path-safety.ts";
-import { isSelfListed, shouldSelfSkip } from "./plan.ts";
+import { isSelfEntry, isSelfListed, shouldSelfSkip } from "./plan.ts";
 import { parseSources, type Source } from "./source.ts";
 
 type PullResult =
@@ -84,7 +84,7 @@ async function pullSource(
   }
 
   for (const entry of authoritative) {
-    if (entry === oidefileRel.path && oidefilePulled) {
+    if (oidefilePulled && isSelfEntry(entry, oidefileRel.path)) {
       continue;
     }
     if (isUnsafePath(entry)) {
