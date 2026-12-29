@@ -947,7 +947,7 @@ checksum = "sha256:d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37d
 url = "https://nodejs.org/dist/v26.15.1/node-v26.15.1-win-x64.zip"
 
 [[tools."npm:pnpm-override-prune"]]
-version = "2.0.1"
-aube = { path = ".mise/locks/npm-pnpm-override-prune/2.0.1", digest = "sha256:35d091ad50c8428d528f4d1b2c0c4dfd9b2eaf408a51a2fbe17abf5a42303269" }
+version = "2.0.2"
+aube = { path = ".mise/locks/npm-pnpm-override-prune/2.0.2", digest = "sha256:02ec04507fd5286ad349e0331d69e6f9a2d47282bac4fd99b61a4ebf3d8339fc" }
 backend = "npm:pnpm-override-prune"
-specifiers = ["2.0.1"]
+specifiers = ["2.0.2"]
