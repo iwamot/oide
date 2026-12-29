@@ -203,11 +203,15 @@ function isUnsafePath(entry) {
 }
 
 // src/plan.ts
+import { posix } from "node:path";
 function shouldSelfSkip(githubRepository, sourceRepo) {
   return Boolean(githubRepository) && githubRepository?.toLowerCase() === sourceRepo.toLowerCase();
 }
+function isSelfEntry(entry, oidefilePath) {
+  return !isUnsafePath(entry) && posix.normalize(entry) === posix.normalize(oidefilePath);
+}
 function isSelfListed(entries, oidefilePath) {
-  return entries.includes(oidefilePath);
+  return entries.some((entry) => isSelfEntry(entry, oidefilePath));
 }
 
 // src/main.ts
@@ -259,7 +263,7 @@ async function pullSource(source, workspace, token) {
     }
   }
   for (const entry of authoritative) {
-    if (entry === oidefileRel.path && oidefilePulled) {
+    if (oidefilePulled && isSelfEntry(entry, oidefileRel.path)) {
       continue;
     }
     if (isUnsafePath(entry)) {
