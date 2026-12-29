@@ -5,6 +5,7 @@ import {
   parseSources,
   type Source,
   splitRepo,
+  unreadableSourceMessage,
 } from "../src/source.ts";
 
 const formatError = (line: string) => ({
@@ -155,6 +156,20 @@ describe("splitRepo", () => {
     for (const owner of OWNERS) {
       for (const name of NAMES) {
         expect(splitRepo(`${owner}/${name}`)).toEqual({ owner, name });
+      }
+    }
+  });
+});
+
+describe("unreadableSourceMessage", () => {
+  test("names the source as it is written, and every cause GitHub does not tell apart", () => {
+    for (const repo of ["org/repo", "Org.x/r.e_p-o"]) {
+      for (const ref of REFS) {
+        const message = unreadableSourceMessage(repo, ref);
+        expect(message).toContain(`${repo}@${ref}:`);
+        for (const cause of ["repository", "ref", "token"]) {
+          expect(message).toContain(cause);
+        }
       }
     }
   });

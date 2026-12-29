@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getInput, info, notice, setFailed, warning } from "./actions.ts";
 import { skipReason } from "./contents.ts";
-import { readSourceFile } from "./github.ts";
+import { isSourceReadable, readSourceFile } from "./github.ts";
 import {
   oidefileCandidates,
   oidefileNotFoundMessage,
@@ -10,7 +10,11 @@ import {
 } from "./oidefile.ts";
 import { isUnsafePath } from "./path-safety.ts";
 import { isSelfEntry, isSelfListed, shouldSelfSkip } from "./plan.ts";
-import { parseSources, type Source } from "./source.ts";
+import {
+  parseSources,
+  type Source,
+  unreadableSourceMessage,
+} from "./source.ts";
 
 type PullResult =
   { ok: true; pulled: number; skipped: number } | { ok: false; error: string };
@@ -106,6 +110,15 @@ async function pullSource(
     writeWorkspaceFile(workspace, entry, result.content);
     info(`  pulled: ${entry}`);
     pulled++;
+  }
+
+  // A pulled file has shown that the source is there.
+  if (
+    pulled === 0 &&
+    skipped > 0 &&
+    !(await isSourceReadable(sourceRepo, sourceRef, token))
+  ) {
+    return { ok: false, error: unreadableSourceMessage(sourceRepo, sourceRef) };
   }
 
   return { ok: true, pulled, skipped };

@@ -73,7 +73,7 @@ For each source, in the order listed:
 
 1. **Self-skip**: if `github.repository == repo`, skip that source. Keeps the action from acting on the source repo itself when the workflow file happens to live there too.
 2. Read the source's Oidefile — the one it named, or the first candidate present.
-3. For each listed file, read it from source at `ref` via the GitHub Contents API and write it into the workspace. Files absent from source are skipped, as are files over the API's 1 MB inline limit.
+3. For each listed file, read it from source at `ref` via the GitHub Contents API and write it into the workspace. Files absent from source are skipped, as are files over the API's 1 MB inline limit. A source that cannot be read at all, because the repository or the `ref` does not exist or the token has no access to it, fails the run.
 
 A file taken off the source's Oidefile stays in the consumer until you delete it there.
 
