@@ -204,7 +204,7 @@ function isUnsafePath(entry) {
 
 // src/plan.ts
 function shouldSelfSkip(githubRepository, sourceRepo) {
-  return Boolean(githubRepository) && githubRepository === sourceRepo;
+  return Boolean(githubRepository) && githubRepository?.toLowerCase() === sourceRepo.toLowerCase();
 }
 function isSelfListed(entries, oidefilePath) {
   return entries.includes(oidefilePath);
