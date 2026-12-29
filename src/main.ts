@@ -1,8 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getInput, info, notice, setFailed, warning } from "./actions.ts";
+import { skipReason } from "./contents.ts";
 import { readSourceFile } from "./github.ts";
-import { OIDEFILE_CANDIDATES, parseOidefile } from "./oidefile.ts";
+import {
+  oidefileCandidates,
+  oidefileNotFoundMessage,
+  parseOidefile,
+} from "./oidefile.ts";
 import { isUnsafePath } from "./path-safety.ts";
 import { isSelfListed, shouldSelfSkip } from "./plan.ts";
 import { parseSources, type Source } from "./source.ts";
@@ -87,20 +92,13 @@ async function pullSource(
     if (entry === oidefileRel.path && oidefilePulled) {
       continue;
     }
-    if (isUnsafePath(entry)) {
-      warning(`invalid path, skipping: ${entry}`);
-      skipped++;
-      continue;
-    }
 
-    const result = await readSourceFile(sourceRepo, sourceRef, entry, token);
-    if (result.kind === "absent") {
-      warning(`not in source tree, skipping: ${entry}`);
-      skipped++;
-      continue;
-    }
-    if (result.kind === "too-large") {
-      warning(`too large for the Contents API (>1MB), skipping: ${entry}`);
+    // An invalid path is never requested.
+    const result = isUnsafePath(entry)
+      ? { kind: "invalid" as const }
+      : await readSourceFile(sourceRepo, sourceRef, entry, token);
+    if (result.kind !== "file") {
+      warning(skipReason(entry, result.kind));
       skipped++;
       continue;
     }
@@ -124,29 +122,17 @@ function resolveOidefile(
   workspace: string,
   named: string | null,
 ): ResolvedOidefile {
-  if (named !== null) {
-    if (isUnsafePath(named)) {
-      return { ok: false, error: `invalid Oidefile path: ${named}` };
-    }
-    if (!existsSync(join(workspace, named))) {
-      return {
-        ok: false,
-        error: `Oidefile not found at ${join(workspace, named)}`,
-      };
-    }
-    return { ok: true, path: named };
+  if (named !== null && isUnsafePath(named)) {
+    return { ok: false, error: `invalid Oidefile path: ${named}` };
   }
 
-  for (const candidate of OIDEFILE_CANDIDATES) {
-    if (existsSync(join(workspace, candidate))) {
-      return { ok: true, path: candidate };
-    }
-  }
-  const [root, nested] = OIDEFILE_CANDIDATES;
-  return {
-    ok: false,
-    error: `Oidefile not found at ${join(workspace, root)} or ${join(workspace, nested)}`,
-  };
+  const candidates = oidefileCandidates(named);
+  const path = candidates.find((candidate) =>
+    existsSync(join(workspace, candidate)),
+  );
+  return path === undefined
+    ? { ok: false, error: oidefileNotFoundMessage(workspace, candidates) }
+    : { ok: true, path };
 }
 
 function writeWorkspaceFile(

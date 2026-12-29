@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { rateLimitDecision, rateLimitDelay } from "../src/rate-limit.ts";
+import {
+  rateLimitDecision,
+  rateLimitDelay,
+  stopMessage,
+} from "../src/rate-limit.ts";
 
 const NOW = 1_000_000;
 const MINUTE = 60_000;
@@ -103,5 +107,26 @@ describe("rateLimitDecision", () => {
       }
     }
     expect(count).toBeGreaterThan(10_000);
+  });
+});
+
+describe("stopMessage", () => {
+  test("names what was read, suggests a wait that is long enough, and a token only without one", () => {
+    // Each wait in milliseconds, with the whole seconds that cover it.
+    const waits: [number, number][] = [
+      [1000, 1],
+      [1001, 2],
+      [59_999, 60],
+      [60_000, 60],
+      [3_600_000, 3600],
+    ];
+    for (const source of ["org/repo@v1.0.0:LICENSE", "o/r@feat/x:a b.md"])
+      for (const [delay, seconds] of waits)
+        for (const hasToken of [true, false]) {
+          const message = stopMessage(source, delay, hasToken);
+          expect(message).toContain(source);
+          expect(message).toMatch(new RegExp(`\\b${seconds}s`));
+          expect(message.includes("token")).toBe(!hasToken);
+        }
   });
 });

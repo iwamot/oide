@@ -52,3 +52,16 @@ export function asFileContent(
 
   return { type, encoding, content };
 }
+
+/** Why a listed file is not pulled: refused before reading, or not readable. */
+export type SkipKind = "invalid" | Exclude<ReadResult["kind"], "file">;
+
+/** The warning for a listed file that is skipped. */
+export function skipReason(entry: string, kind: SkipKind): string {
+  const reasons: Record<SkipKind, string> = {
+    invalid: "invalid path",
+    absent: "not in source tree",
+    "too-large": "too large for the Contents API (>1MB)",
+  };
+  return `${reasons[kind]}, skipping: ${entry}`;
+}

@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { warning } from "./actions.ts";
 import { interpretContents, type ReadResult } from "./contents.ts";
-import { rateLimitDecision } from "./rate-limit.ts";
+import { rateLimitDecision, stopMessage } from "./rate-limit.ts";
 import { splitRepo } from "./source.ts";
 
 const API_BASE = "https://api.github.com";
@@ -52,11 +52,8 @@ export async function readSourceFile(
     if (decision.kind === "proceed") break;
     const { delay } = decision;
     if (decision.kind === "stop") {
-      const authHint = token
-        ? ""
-        : "; pass the token input to use the authenticated quota";
       throw new Error(
-        `GitHub API rate limited for ${repo}@${ref}:${path}; retry after ${Math.ceil(delay / 1000)}s${authHint}`,
+        stopMessage(`${repo}@${ref}:${path}`, delay, token !== ""),
       );
     }
     warning(`GitHub API rate limited; retrying in ${Math.ceil(delay / 1000)}s`);

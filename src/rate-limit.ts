@@ -51,3 +51,18 @@ export function rateLimitDelay(
   }
   return 60_000;
 }
+
+/**
+ * The error for a rate limit that is not waited out, with the wait in whole
+ * seconds. Only an anonymous caller has a larger quota to move to.
+ */
+export function stopMessage(
+  source: string,
+  delay: number,
+  hasToken: boolean,
+): string {
+  const authHint = hasToken
+    ? ""
+    : "; pass the token input to use the authenticated quota";
+  return `GitHub API rate limited for ${source}; retry after ${Math.ceil(delay / 1000)}s${authHint}`;
+}
