@@ -63,9 +63,6 @@ function skipReason(entry, kind) {
   return `${reasons[kind]}, skipping: ${entry}`;
 }
 
-// src/github.ts
-import { setTimeout as sleep } from "node:timers/promises";
-
 // src/error-detail.ts
 function errorDetail(error) {
   if (!(error instanceof Error)) {
@@ -78,6 +75,9 @@ function errorDetail(error) {
   const code = "code" in cause ? String(cause.code) : "";
   return `${message}: ${cause.message.trim() || code}`;
 }
+
+// src/github.ts
+import { setTimeout as sleep } from "node:timers/promises";
 
 // src/rate-limit.ts
 function rateLimitDecision(response, now, attempt, waited) {
@@ -296,7 +296,7 @@ async function pullSource(source, workspace, token) {
   if (!oidefileRel.ok) {
     return oidefileRel;
   }
-  const initial = parseOidefile(readFileSync(join2(workspace, oidefileRel.path), "utf8"));
+  const initial = readOidefile(join2(workspace, oidefileRel.path));
   info(`Fetching ${sourceRepo} @ ${sourceRef} (${oidefileRel.path}) ...`);
   let pulled = 0;
   let skipped = 0;
@@ -338,6 +338,13 @@ function resolveOidefile(workspace, named) {
   const candidates = oidefileCandidates(named);
   const path = candidates.find((candidate) => existsSync(join2(workspace, candidate)));
   return path === undefined ? { ok: false, error: oidefileNotFoundMessage(workspace, candidates) } : { ok: true, path };
+}
+function readOidefile(path) {
+  try {
+    return parseOidefile(readFileSync(path, "utf8"));
+  } catch (cause) {
+    throw new Error(`cannot read ${path}: ${errorDetail(cause)}`, { cause });
+  }
 }
 function writeWorkspaceFile(workspace, rel, content) {
   const dest = join2(workspace, rel);

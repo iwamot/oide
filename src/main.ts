@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getInput, info, notice, setFailed, warning } from "./actions.ts";
 import { skipReason } from "./contents.ts";
+import { errorDetail } from "./error-detail.ts";
 import { isSourceReadable, readSourceFile } from "./github.ts";
 import {
   oidefileCandidates,
@@ -61,9 +62,7 @@ async function pullSource(
     return oidefileRel;
   }
 
-  const initial = parseOidefile(
-    readFileSync(join(workspace, oidefileRel.path), "utf8"),
-  );
+  const initial = readOidefile(join(workspace, oidefileRel.path));
 
   info(`Fetching ${sourceRepo} @ ${sourceRef} (${oidefileRel.path}) ...`);
 
@@ -146,6 +145,15 @@ function resolveOidefile(
   return path === undefined
     ? { ok: false, error: oidefileNotFoundMessage(workspace, candidates) }
     : { ok: true, path };
+}
+
+/** Node's error for a directory does not name what was read. */
+function readOidefile(path: string): string[] {
+  try {
+    return parseOidefile(readFileSync(path, "utf8"));
+  } catch (cause) {
+    throw new Error(`cannot read ${path}: ${errorDetail(cause)}`, { cause });
+  }
 }
 
 function writeWorkspaceFile(
