@@ -117,7 +117,7 @@ function parseSource(line) {
     return formatError(line);
   }
   const oidefile = fields[1] ?? null;
-  const at = target.lastIndexOf("@");
+  const at = target.indexOf("@");
   if (at === -1) {
     return formatError(line);
   }

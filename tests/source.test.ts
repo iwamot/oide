@@ -12,12 +12,21 @@ const formatError = (line: string) => ({
   error: `each source must be in 'org/repo@ref' or 'org/repo@ref Oidefile' format, got: ${line}`,
 });
 
-// The parts a source line is written with. A name may hold an `@` or a
-// `/`, a ref neither an `@` nor whitespace, and an Oidefile anything but
-// whitespace.
+// The parts a source line is written with. A name may hold a `/` but no
+// `@`, a ref anything git allows in one, `@` included, and an Oidefile
+// anything but whitespace.
 const OWNERS = ["org", "o-1", "Org.x"];
-const NAMES = ["repo", "r.e_p-o", "repo@weird", "sub/repo"];
-const REFS = ["v1.0.0", "main", "0123abc", "feat/x", "a#b"];
+const NAMES = ["repo", "r.e_p-o", "sub/repo"];
+const REFS = [
+  "v1.0.0",
+  "main",
+  "0123abc",
+  "feat/x",
+  "a#b",
+  "package@1.0.0",
+  "@scope/package@1.0.0",
+  "a@",
+];
 const OIDEFILES = [
   null,
   "Oidefile",
