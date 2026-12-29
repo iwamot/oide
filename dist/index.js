@@ -150,6 +150,9 @@ function formatError(line) {
     error: "each source must be in 'org/repo@ref' or 'org/repo@ref Oidefile'" + ` format, got: ${line}`
   };
 }
+function unreadableSourceMessage(repo, ref) {
+  return `cannot read ${repo}@${ref}: the repository or the ref does not exist,` + " or the token has no access to it";
+}
 function splitRepo(repo) {
   const slash = repo.indexOf("/");
   return { owner: repo.slice(0, slash), name: repo.slice(slash + 1) };
@@ -170,7 +173,7 @@ function sourceRequest(repo, ref, path, token) {
     headers.Authorization = `Bearer ${token}`;
   return { url, headers };
 }
-async function readSourceFile(repo, ref, path, token) {
+async function requestContents(repo, ref, path, token) {
   const { url, headers } = sourceRequest(repo, ref, path, token);
   let waited = 0;
   let res;
@@ -193,12 +196,17 @@ async function readSourceFile(repo, ref, path, token) {
     await sleep(delay);
     waited += delay;
   }
-  if (res.status === 404)
-    return { kind: "absent" };
-  if (!res.ok) {
+  if (!res.ok && res.status !== 404) {
     throw new Error(`GitHub API ${res.status} ${res.statusText} for ${repo}@${ref}:${path}`);
   }
-  return interpretContents(await res.json());
+  return res;
+}
+async function readSourceFile(repo, ref, path, token) {
+  const res = await requestContents(repo, ref, path, token);
+  return res.ok ? interpretContents(await res.json()) : { kind: "absent" };
+}
+async function isSourceReadable(repo, ref, token) {
+  return (await requestContents(repo, ref, "", token)).ok;
 }
 
 // src/oidefile.ts
@@ -293,6 +301,9 @@ async function pullSource(source, workspace, token) {
     writeWorkspaceFile(workspace, entry, result.content);
     info(`  pulled: ${entry}`);
     pulled++;
+  }
+  if (pulled === 0 && skipped > 0 && !await isSourceReadable(sourceRepo, sourceRef, token)) {
+    return { ok: false, error: unreadableSourceMessage(sourceRepo, sourceRef) };
   }
   return { ok: true, pulled, skipped };
 }

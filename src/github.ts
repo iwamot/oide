@@ -25,13 +25,13 @@ export function sourceRequest(
   return { url, headers };
 }
 
-/** Read source contents, retrying within the rate-limit policy's wait budget. */
-export async function readSourceFile(
+/** Ask for source contents, retrying within the rate-limit policy's wait budget. */
+async function requestContents(
   repo: string,
   ref: string,
   path: string,
   token: string,
-): Promise<ReadResult> {
+): Promise<Response> {
   const { url, headers } = sourceRequest(repo, ref, path, token);
   let waited = 0;
   let res: Response;
@@ -60,11 +60,33 @@ export async function readSourceFile(
     await sleep(delay);
     waited += delay;
   }
-  if (res.status === 404) return { kind: "absent" };
-  if (!res.ok) {
+  if (!res.ok && res.status !== 404) {
     throw new Error(
       `GitHub API ${res.status} ${res.statusText} for ${repo}@${ref}:${path}`,
     );
   }
-  return interpretContents(await res.json());
+  return res;
+}
+
+/** Read a file of the source. */
+export async function readSourceFile(
+  repo: string,
+  ref: string,
+  path: string,
+  token: string,
+): Promise<ReadResult> {
+  const res = await requestContents(repo, ref, path, token);
+  return res.ok ? interpretContents(await res.json()) : { kind: "absent" };
+}
+
+/**
+ * Whether the token can read the repository at the ref, told by its root. A
+ * file that is not there gets the same 404 as a repository that is not.
+ */
+export async function isSourceReadable(
+  repo: string,
+  ref: string,
+  token: string,
+): Promise<boolean> {
+  return (await requestContents(repo, ref, "", token)).ok;
 }

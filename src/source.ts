@@ -83,6 +83,14 @@ function formatError(line: string): ParsedSource {
   };
 }
 
+/** The error for a source of which nothing can be read. */
+export function unreadableSourceMessage(repo: string, ref: string): string {
+  return (
+    `cannot read ${repo}@${ref}: the repository or the ref does not exist,` +
+    " or the token has no access to it"
+  );
+}
+
 /** Split an `owner/name` repo slug for the GitHub API. */
 export function splitRepo(repo: string): { owner: string; name: string } {
   const slash = repo.indexOf("/");
