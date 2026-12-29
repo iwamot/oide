@@ -74,7 +74,8 @@ export function parseSource(line: string): ParsedSource {
   return { ok: true, repo, ref, oidefile };
 }
 
-function formatError(line: string): ParsedSource {
+/** The error for a source line that cannot be read. */
+export function formatError(line: string): { ok: false; error: string } {
   return {
     ok: false,
     error:
