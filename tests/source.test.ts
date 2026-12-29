@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  formatError,
   type ParsedSources,
   parseSource,
   parseSources,
@@ -7,11 +8,6 @@ import {
   splitRepo,
   unreadableSourceMessage,
 } from "../src/source.ts";
-
-const formatError = (line: string) => ({
-  ok: false as const,
-  error: `each source must be in 'org/repo@ref' or 'org/repo@ref Oidefile' format, got: ${line}`,
-});
 
 // The parts a source line is written with. A name may hold a `/` but no
 // `@`, a ref anything git allows in one, `@` included, and an Oidefile
@@ -105,6 +101,34 @@ describe("parseSource", () => {
       const line = `org/repo@v1.0.0${separator}Oidefile${separator}extra`;
       expect(parseSource(line)).toEqual(formatError(line));
     }
+  });
+});
+
+describe("formatError", () => {
+  test("ends with the line as it is written, after the same words for every line", () => {
+    const { error: words } = formatError("");
+    for (const line of [
+      "broken",
+      "org/repo",
+      "/repo@v1.0.0",
+      "org/repo@",
+      "org/repo@v1.0.0 Oidefile extra",
+      "org/repo@v1.0.0\tOidefile\textra",
+      "it's 'quoted'",
+      "$& $1 %s \\n",
+      "日本語",
+    ]) {
+      expect(formatError(line)).toEqual({ ok: false, error: words + line });
+    }
+  });
+
+  test("shows a line of each form, with and without an Oidefile", () => {
+    const { error } = formatError("");
+    const forms = [...error.matchAll(/'([^']+)'/g)].map(([, form]) => form);
+    expect(forms.map((form) => parseSource(form ?? ""))).toEqual([
+      { ok: true, repo: "org/repo", ref: "ref", oidefile: null },
+      { ok: true, repo: "org/repo", ref: "ref", oidefile: "Oidefile" },
+    ]);
   });
 });
 
