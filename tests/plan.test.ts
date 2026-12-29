@@ -13,7 +13,14 @@ describe("shouldSelfSkip", () => {
     ];
     for (const [i, running] of repos.entries()) {
       for (const [j, source] of repos.entries()) {
-        expect(shouldSelfSkip(running, source)).toBe(i === j);
+        for (const written of [
+          source,
+          source.toUpperCase(),
+          source.toLowerCase(),
+        ]) {
+          expect(shouldSelfSkip(running, written)).toBe(i === j);
+          expect(shouldSelfSkip(written, running)).toBe(i === j);
+        }
       }
     }
     for (const unknown of [undefined, ""]) {
