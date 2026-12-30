@@ -4,7 +4,7 @@ import { dirname, join as join2 } from "node:path";
 
 // src/commands_logic.ts
 function inputValue(env, name) {
-  return (env[`INPUT_${name.toUpperCase()}`] ?? "").trim();
+  return (env[`INPUT_${name.replaceAll(" ", "_").toUpperCase()}`] ?? "").trim();
 }
 function escapeData(value) {
   return value.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
