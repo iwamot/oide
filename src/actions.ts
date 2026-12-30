@@ -3,32 +3,25 @@
  * without pulling in `@actions/core` (and its dependency tree).
  */
 
-/** Read an action input, mirroring `core.getInput` (env lookup + trim). */
+import { annotation, inputValue } from "./commands_logic.ts";
+
 export function getInput(name: string): string {
-  return (process.env[`INPUT_${name.toUpperCase()}`] ?? "").trim();
+  return inputValue(process.env, name);
 }
 
 export function info(message: string): void {
-  write(message);
+  process.stdout.write(`${message}\n`);
 }
 
 export function notice(message: string): void {
-  write(`::notice::${escapeData(message)}`);
+  info(annotation("notice", message));
 }
 
 export function warning(message: string): void {
-  write(`::warning::${escapeData(message)}`);
+  info(annotation("warning", message));
 }
 
 export function setFailed(message: string): void {
-  write(`::error::${escapeData(message)}`);
+  info(annotation("error", message));
   process.exitCode = 1;
-}
-
-function write(line: string): void {
-  process.stdout.write(`${line}\n`);
-}
-
-export function escapeData(value: string): string {
-  return value.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 }

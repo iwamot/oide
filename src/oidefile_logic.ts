@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isUnsafePath } from "./path-safety_logic.ts";
 
 /**
  * Where the Oidefile is looked for, in order: only the path a source named,
@@ -7,6 +8,16 @@ import { join } from "node:path";
  */
 export function oidefileCandidates(named: string | null): string[] {
   return named === null ? ["Oidefile", ".github/Oidefile"] : [named];
+}
+
+export type OidefileSearch =
+  { ok: true; candidates: string[] } | { ok: false; error: string };
+
+/** Where to look for a source's Oidefile, unless it named an unsafe path. */
+export function oidefileSearch(named: string | null): OidefileSearch {
+  return named !== null && isUnsafePath(named)
+    ? { ok: false, error: `invalid Oidefile path: ${named}` }
+    : { ok: true, candidates: oidefileCandidates(named) };
 }
 
 /** Tell every place in the workspace where the Oidefile was looked for. */

@@ -2,32 +2,37 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join as join2 } from "node:path";
 
-// src/actions.ts
-function getInput(name) {
-  return (process.env[`INPUT_${name.toUpperCase()}`] ?? "").trim();
-}
-function info(message) {
-  write(message);
-}
-function notice(message) {
-  write(`::notice::${escapeData(message)}`);
-}
-function warning(message) {
-  write(`::warning::${escapeData(message)}`);
-}
-function setFailed(message) {
-  write(`::error::${escapeData(message)}`);
-  process.exitCode = 1;
-}
-function write(line) {
-  process.stdout.write(`${line}
-`);
+// src/commands_logic.ts
+function inputValue(env, name) {
+  return (env[`INPUT_${name.toUpperCase()}`] ?? "").trim();
 }
 function escapeData(value) {
   return value.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 }
+function annotation(kind, message) {
+  return `::${kind}::${escapeData(message)}`;
+}
 
-// src/contents.ts
+// src/actions.ts
+function getInput(name) {
+  return inputValue(process.env, name);
+}
+function info(message) {
+  process.stdout.write(`${message}
+`);
+}
+function notice(message) {
+  info(annotation("notice", message));
+}
+function warning(message) {
+  info(annotation("warning", message));
+}
+function setFailed(message) {
+  info(annotation("error", message));
+  process.exitCode = 1;
+}
+
+// src/contents_logic.ts
 function interpretContents(data) {
   if (Array.isArray(data)) {
     return { kind: "absent" };
@@ -63,23 +68,33 @@ function skipReason(entry, kind) {
   return `${reasons[kind]}, skipping: ${entry}`;
 }
 
-// src/error-detail.ts
+// src/error-detail_logic.ts
+function errorText(thrown) {
+  if (thrown instanceof Error) {
+    return thrown.message;
+  }
+  try {
+    return String(thrown);
+  } catch {
+    return "unknown error";
+  }
+}
 function errorDetail(error) {
-  if (!(error instanceof Error)) {
-    return String(error);
+  if (!(error instanceof Error) || !(error.cause instanceof Error)) {
+    return errorText(error);
   }
   const { message, cause } = error;
-  if (!(cause instanceof Error)) {
-    return message;
-  }
-  const code = "code" in cause ? String(cause.code) : "";
+  const code = "code" in cause ? errorText(cause.code) : "";
   return `${message}: ${cause.message.trim() || code}`;
+}
+function cannotRead(what, error) {
+  return `cannot read ${what}: ${errorDetail(error)}`;
 }
 
 // src/github.ts
 import { setTimeout as sleep } from "node:timers/promises";
 
-// src/rate-limit.ts
+// src/rate-limit_logic.ts
 function rateLimitDecision(response, now, attempt, waited) {
   const delay = rateLimitDelay(response, now);
   if (delay === null)
@@ -89,35 +104,204 @@ function rateLimitDecision(response, now, attempt, waited) {
     delay
   };
 }
-function rateLimitDelay({ status, retryAfter, remaining, reset, body }, now) {
-  if (status !== 403 && status !== 429)
-    return null;
-  const limited = status === 429 || remaining === "0" || retryAfter !== null || /rate limit/i.test(body);
-  if (!limited)
-    return null;
-  if (retryAfter !== null) {
-    const seconds = Number(retryAfter);
-    if (retryAfter.trim() && Number.isFinite(seconds) && seconds >= 0) {
-      return Math.max(1000, Math.ceil(seconds * 1000));
-    }
-    const date = Date.parse(retryAfter);
-    if (Number.isFinite(date))
-      return Math.max(1000, date - now);
-  }
-  if (remaining === "0") {
-    const resetTime = Number(reset);
-    if (Number.isFinite(resetTime) && resetTime * 1000 > now) {
-      return resetTime * 1000 - now;
-    }
-  }
-  return 60000;
+function rateLimitDelay(response, now) {
+  const { retryAfter, remaining, reset } = response;
+  return isRateLimited(response) ? retryAfterDelay(retryAfter, now) ?? resetDelay(remaining, reset, now) ?? 60000 : null;
 }
-function stopMessage(source, delay, hasToken) {
-  const authHint = hasToken ? "" : "; pass the token input to use the authenticated quota";
+function isRateLimited({
+  status,
+  retryAfter,
+  remaining,
+  body
+}) {
+  return status === 429 || status === 403 && (remaining === "0" || retryAfter !== null || /rate limit/i.test(body ?? ""));
+}
+function retryAfterDelay(retryAfter, now) {
+  const text = retryAfter?.trim() ?? "";
+  if (text === "")
+    return null;
+  const seconds = Number(text);
+  const delay = Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds * 1000) : Date.parse(text) - now;
+  return Number.isFinite(delay) ? Math.max(1000, delay) : null;
+}
+function resetDelay(remaining, reset, now) {
+  const delay = Number(reset) * 1000 - now;
+  return remaining === "0" && Number.isFinite(delay) && delay > 0 ? delay : null;
+}
+function stopMessage(source, delay, token) {
+  const authHint = token ? "" : "; pass the token input to use the authenticated quota";
   return `GitHub API rate limited for ${source}; retry after ${Math.ceil(delay / 1000)}s${authHint}`;
 }
+function retryMessage(delay) {
+  return `GitHub API rate limited; retrying in ${Math.ceil(delay / 1000)}s`;
+}
+function isBodyNeeded(status) {
+  return status === 403;
+}
+function nextStep(answer, { source, token, now, attempt, waited }) {
+  const decision = rateLimitDecision(answer, now, attempt, waited);
+  if (decision.kind === "stop") {
+    return {
+      kind: "failed",
+      error: stopMessage(source, decision.delay, token)
+    };
+  }
+  if (decision.kind === "retry") {
+    const { delay } = decision;
+    return {
+      kind: "retry",
+      delay,
+      warning: retryMessage(delay),
+      waited: waited + delay
+    };
+  }
+  return plainStep(answer.status, answer.statusText, source);
+}
+function plainStep(status, statusText, source) {
+  if (status >= 200 && status < 300) {
+    return { kind: "found" };
+  }
+  return status === 404 ? { kind: "missing" } : {
+    kind: "failed",
+    error: `GitHub API ${`${status} ${statusText}`.trim()} for ${source}`
+  };
+}
 
-// src/source.ts
+// src/request_logic.ts
+var API_BASE = "https://api.github.com";
+function encodeComponent(text) {
+  return encodeURIComponent(text.toWellFormed());
+}
+function encodePath(path) {
+  return path.split("/").map(encodeComponent).join("/");
+}
+function sourceRequest(repo, ref, path, token) {
+  return {
+    url: `${API_BASE}/repos/${encodePath(repo)}/contents/${encodePath(path)}?ref=${encodeComponent(ref)}`,
+    headers: {
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "iwamot/oide",
+      ...token === "" ? {} : { Authorization: `Bearer ${token}` }
+    }
+  };
+}
+function sourceName(repo, ref, path) {
+  return `${repo}@${ref}:${path}`;
+}
+
+// src/github.ts
+async function reading(source, answer) {
+  try {
+    return await answer;
+  } catch (cause) {
+    throw new Error(cannotRead(source, cause), { cause });
+  }
+}
+async function requestContents(repo, ref, path, token) {
+  const { url, headers } = sourceRequest(repo, ref, path, token);
+  const source = sourceName(repo, ref, path);
+  let waited = 0;
+  for (let attempt = 0;; attempt++) {
+    const res = await reading(source, fetch(url, { headers }));
+    const body = isBodyNeeded(res.status) ? await reading(source, res.text()) : null;
+    const step = nextStep({
+      status: res.status,
+      statusText: res.statusText,
+      retryAfter: res.headers.get("retry-after"),
+      remaining: res.headers.get("x-ratelimit-remaining"),
+      reset: res.headers.get("x-ratelimit-reset"),
+      body
+    }, { source, token, now: Date.now(), attempt, waited });
+    switch (step.kind) {
+      case "found":
+        return res;
+      case "missing":
+        return null;
+      case "failed":
+        throw new Error(step.error);
+      case "retry":
+        warning(step.warning);
+        await sleep(step.delay);
+        waited = step.waited;
+    }
+  }
+}
+async function readSourceFile(repo, ref, path, token) {
+  const res = await requestContents(repo, ref, path, token);
+  if (res === null)
+    return { kind: "absent" };
+  return interpretContents(await reading(sourceName(repo, ref, path), res.json()));
+}
+async function isSourceReadable(repo, ref, token) {
+  return await requestContents(repo, ref, "", token) !== null;
+}
+
+// src/oidefile_logic.ts
+import { join } from "node:path";
+
+// src/path-safety_logic.ts
+function isUnsafePath(entry) {
+  return entry.startsWith("/") || entry === ".." || entry.startsWith("../") || entry.endsWith("/..") || entry.includes("/../");
+}
+
+// src/oidefile_logic.ts
+function oidefileCandidates(named) {
+  return named === null ? ["Oidefile", ".github/Oidefile"] : [named];
+}
+function oidefileSearch(named) {
+  return named !== null && isUnsafePath(named) ? { ok: false, error: `invalid Oidefile path: ${named}` } : { ok: true, candidates: oidefileCandidates(named) };
+}
+function oidefileNotFoundMessage(workspace, candidates) {
+  const places = candidates.map((candidate) => join(workspace, candidate));
+  return `Oidefile not found at ${places.join(" or ")}`;
+}
+function parseOidefile(text) {
+  return text.split(`
+`).map((line) => line.trim()).filter((line) => line.length > 0);
+}
+
+// src/plan_logic.ts
+import { posix } from "node:path";
+function workspaceDir(githubWorkspace, currentDir) {
+  return githubWorkspace ?? currentDir;
+}
+function shouldSelfSkip(githubRepository, sourceRepo) {
+  return Boolean(githubRepository) && githubRepository?.toLowerCase() === sourceRepo.toLowerCase();
+}
+function isSelfEntry(entry, oidefilePath) {
+  return !isUnsafePath(entry) && posix.normalize(entry) === posix.normalize(oidefilePath);
+}
+function isSelfListed(entries, oidefilePath) {
+  return entries.some((entry) => isSelfEntry(entry, oidefilePath));
+}
+function planPull(listed, pulledList, oidefilePath) {
+  return pulledList === null ? { kinds: [], entries: [...listed] } : {
+    kinds: ["file"],
+    entries: pulledList.filter((entry) => !isSelfEntry(entry, oidefilePath))
+  };
+}
+function countPulls(kinds) {
+  const pulled = kinds.filter((kind) => kind === "file").length;
+  return { pulled, skipped: kinds.length - pulled };
+}
+function isNothingPulled({ pulled, skipped }) {
+  return pulled === 0 && skipped > 0;
+}
+function selfSkipMessage(repo) {
+  return `source equals github.repository (${repo}); self-skip`;
+}
+function fetchingMessage(repo, ref, oidefilePath) {
+  return `Fetching ${repo} @ ${ref} (${oidefilePath}) ...`;
+}
+function pulledMessage(entry) {
+  return `  pulled: ${entry}`;
+}
+function doneMessage({ pulled, skipped }) {
+  return `Done. pulled=${pulled}, skipped=${skipped}`;
+}
+
+// src/source_logic.ts
 function parseSources(input) {
   const lines = input.split(`
 `).map((line) => line.trim()).filter((line) => line.length > 0 && !line.startsWith("#"));
@@ -136,26 +320,13 @@ function parseSources(input) {
   return { ok: true, sources };
 }
 function parseSource(line) {
-  const fields = line.split(/\s+/).filter((field) => field.length > 0);
-  const target = fields[0];
-  if (target === undefined || fields.length > 2) {
-    return formatError(line);
-  }
-  const oidefile = fields[1] ?? null;
-  const at = target.indexOf("@");
-  if (at === -1) {
-    return formatError(line);
-  }
-  const repo = target.slice(0, at);
-  const ref = target.slice(at + 1);
-  if (!repo || !ref) {
-    return formatError(line);
-  }
-  const slash = repo.indexOf("/");
-  if (slash <= 0 || slash === repo.length - 1) {
-    return formatError(line);
-  }
-  return { ok: true, repo, ref, oidefile };
+  const [text = "", oidefile = null, ...extra] = line.trim().split(/\s+/);
+  const target = parseTarget(text);
+  return target === null || extra.length > 0 ? formatError(line) : { ok: true, ...target, oidefile };
+}
+function parseTarget(target) {
+  const [, repo, ref] = /^([^/@]+\/[^@]+)@(.+)$/.exec(target) ?? [];
+  return repo === undefined || ref === undefined ? null : { repo, ref };
 }
 function formatError(line) {
   return {
@@ -166,184 +337,86 @@ function formatError(line) {
 function unreadableSourceMessage(repo, ref) {
   return `cannot read ${repo}@${ref}: the repository or the ref does not exist,` + " or the token has no access to it";
 }
-function splitRepo(repo) {
-  const slash = repo.indexOf("/");
-  return { owner: repo.slice(0, slash), name: repo.slice(slash + 1) };
-}
-
-// src/github.ts
-var API_BASE = "https://api.github.com";
-function sourceRequest(repo, ref, path, token) {
-  const { owner, name } = splitRepo(repo);
-  const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-  const url = `${API_BASE}/repos/${owner}/${name}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`;
-  const headers = {
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-    "User-Agent": "iwamot/oide"
-  };
-  if (token)
-    headers.Authorization = `Bearer ${token}`;
-  return { url, headers };
-}
-async function reading(source, answer) {
-  try {
-    return await answer;
-  } catch (cause) {
-    throw new Error(`cannot read ${source}: ${errorDetail(cause)}`, { cause });
-  }
-}
-async function requestContents(repo, ref, path, token) {
-  const { url, headers } = sourceRequest(repo, ref, path, token);
-  const source = `${repo}@${ref}:${path}`;
-  let waited = 0;
-  let res;
-  for (let attempt = 0;; attempt++) {
-    res = await reading(source, fetch(url, { headers }));
-    const decision = rateLimitDecision({
-      status: res.status,
-      retryAfter: res.headers.get("retry-after"),
-      remaining: res.headers.get("x-ratelimit-remaining"),
-      reset: res.headers.get("x-ratelimit-reset"),
-      body: res.status === 403 ? await reading(source, res.clone().text()) : ""
-    }, Date.now(), attempt, waited);
-    if (decision.kind === "proceed")
-      break;
-    const { delay } = decision;
-    if (decision.kind === "stop") {
-      throw new Error(stopMessage(source, delay, token !== ""));
-    }
-    warning(`GitHub API rate limited; retrying in ${Math.ceil(delay / 1000)}s`);
-    await sleep(delay);
-    waited += delay;
-  }
-  if (!res.ok && res.status !== 404) {
-    throw new Error(`GitHub API ${res.status} ${res.statusText} for ${source}`);
-  }
-  return res;
-}
-async function readSourceFile(repo, ref, path, token) {
-  const res = await requestContents(repo, ref, path, token);
-  if (!res.ok)
-    return { kind: "absent" };
-  const source = `${repo}@${ref}:${path}`;
-  return interpretContents(await reading(source, res.json()));
-}
-async function isSourceReadable(repo, ref, token) {
-  return (await requestContents(repo, ref, "", token)).ok;
-}
-
-// src/oidefile.ts
-import { join } from "node:path";
-function oidefileCandidates(named) {
-  return named === null ? ["Oidefile", ".github/Oidefile"] : [named];
-}
-function oidefileNotFoundMessage(workspace, candidates) {
-  const places = candidates.map((candidate) => join(workspace, candidate));
-  return `Oidefile not found at ${places.join(" or ")}`;
-}
-function parseOidefile(text) {
-  return text.split(`
-`).map((line) => line.trim()).filter((line) => line.length > 0);
-}
-
-// src/path-safety.ts
-function isUnsafePath(entry) {
-  return entry.startsWith("/") || entry === ".." || entry.startsWith("../") || entry.endsWith("/..") || entry.includes("/../");
-}
-
-// src/plan.ts
-import { posix } from "node:path";
-function shouldSelfSkip(githubRepository, sourceRepo) {
-  return Boolean(githubRepository) && githubRepository?.toLowerCase() === sourceRepo.toLowerCase();
-}
-function isSelfEntry(entry, oidefilePath) {
-  return !isUnsafePath(entry) && posix.normalize(entry) === posix.normalize(oidefilePath);
-}
-function isSelfListed(entries, oidefilePath) {
-  return entries.some((entry) => isSelfEntry(entry, oidefilePath));
-}
 
 // src/main.ts
 async function main() {
   const parsed = parseSources(getInput("sources"));
   if (!parsed.ok) {
-    setFailed(parsed.error);
-    return;
+    throw new Error(parsed.error);
   }
-  const workspace = process.env.GITHUB_WORKSPACE ?? process.cwd();
+  const workspace = workspaceDir(process.env.GITHUB_WORKSPACE, process.cwd());
   const token = getInput("token");
-  let pulled = 0;
-  let skipped = 0;
+  const kinds = [];
   for (const source of parsed.sources) {
-    const result = await pullSource(source, workspace, token);
-    if (!result.ok) {
-      setFailed(result.error);
-      return;
-    }
-    pulled += result.pulled;
-    skipped += result.skipped;
+    kinds.push(await pullSource(source, workspace, token));
   }
-  info(`Done. pulled=${pulled}, skipped=${skipped}`);
+  info(doneMessage(countPulls(kinds.flat())));
 }
 async function pullSource(source, workspace, token) {
-  const { repo: sourceRepo, ref: sourceRef } = source;
-  if (shouldSelfSkip(process.env.GITHUB_REPOSITORY, sourceRepo)) {
-    notice(`source equals github.repository (${sourceRepo}); self-skip`);
-    return { ok: true, pulled: 0, skipped: 0 };
+  const { repo, ref } = source;
+  if (shouldSelfSkip(process.env.GITHUB_REPOSITORY, repo)) {
+    notice(selfSkipMessage(repo));
+    return [];
   }
-  const oidefileRel = resolveOidefile(workspace, source.oidefile);
-  if (!oidefileRel.ok) {
-    return oidefileRel;
+  const oidefile = findOidefile(workspace, source.oidefile);
+  const listed = readOidefile(join2(workspace, oidefile));
+  info(fetchingMessage(repo, ref, oidefile));
+  const pulledList = isSelfListed(listed, oidefile) ? await pullOidefile(source, workspace, token, oidefile) : null;
+  const plan = planPull(listed, pulledList, oidefile);
+  const kinds = [...plan.kinds];
+  for (const entry of plan.entries) {
+    kinds.push(await pullEntry(source, workspace, token, entry));
   }
-  const initial = readOidefile(join2(workspace, oidefileRel.path));
-  info(`Fetching ${sourceRepo} @ ${sourceRef} (${oidefileRel.path}) ...`);
-  let pulled = 0;
-  let skipped = 0;
-  let oidefilePulled = false;
-  let authoritative = initial;
-  if (isSelfListed(initial, oidefileRel.path)) {
-    const result = await readSourceFile(sourceRepo, sourceRef, oidefileRel.path, token);
-    if (result.kind === "file") {
-      writeWorkspaceFile(workspace, oidefileRel.path, result.content);
-      info(`  pulled: ${oidefileRel.path}`);
-      pulled++;
-      oidefilePulled = true;
-      authoritative = parseOidefile(result.content.toString("utf8"));
-    }
+  if (isNothingPulled(countPulls(kinds))) {
+    await requireReadable(source, token);
   }
-  for (const entry of authoritative) {
-    if (oidefilePulled && isSelfEntry(entry, oidefileRel.path)) {
-      continue;
-    }
-    const result = isUnsafePath(entry) ? { kind: "invalid" } : await readSourceFile(sourceRepo, sourceRef, entry, token);
-    if (result.kind !== "file") {
-      warning(skipReason(entry, result.kind));
-      skipped++;
-      continue;
-    }
-    writeWorkspaceFile(workspace, entry, result.content);
-    info(`  pulled: ${entry}`);
-    pulled++;
-  }
-  if (pulled === 0 && skipped > 0 && !await isSourceReadable(sourceRepo, sourceRef, token)) {
-    return { ok: false, error: unreadableSourceMessage(sourceRepo, sourceRef) };
-  }
-  return { ok: true, pulled, skipped };
+  return kinds;
 }
-function resolveOidefile(workspace, named) {
-  if (named !== null && isUnsafePath(named)) {
-    return { ok: false, error: `invalid Oidefile path: ${named}` };
+async function requireReadable({ repo, ref }, token) {
+  if (!await isSourceReadable(repo, ref, token)) {
+    throw new Error(unreadableSourceMessage(repo, ref));
   }
-  const candidates = oidefileCandidates(named);
-  const path = candidates.find((candidate) => existsSync(join2(workspace, candidate)));
-  return path === undefined ? { ok: false, error: oidefileNotFoundMessage(workspace, candidates) } : { ok: true, path };
+}
+async function pullOidefile({ repo, ref }, workspace, token, oidefile) {
+  const result = await readSourceFile(repo, ref, oidefile, token);
+  if (result.kind !== "file") {
+    return null;
+  }
+  writeWorkspaceFile(workspace, oidefile, result.content);
+  info(pulledMessage(oidefile));
+  return parseOidefile(result.content.toString("utf8"));
+}
+async function pullEntry({ repo, ref }, workspace, token, entry) {
+  if (isUnsafePath(entry)) {
+    warning(skipReason(entry, "invalid"));
+    return "invalid";
+  }
+  const result = await readSourceFile(repo, ref, entry, token);
+  if (result.kind !== "file") {
+    warning(skipReason(entry, result.kind));
+    return result.kind;
+  }
+  writeWorkspaceFile(workspace, entry, result.content);
+  info(pulledMessage(entry));
+  return result.kind;
+}
+function findOidefile(workspace, named) {
+  const search = oidefileSearch(named);
+  if (!search.ok) {
+    throw new Error(search.error);
+  }
+  for (const candidate of search.candidates) {
+    if (existsSync(join2(workspace, candidate))) {
+      return candidate;
+    }
+  }
+  throw new Error(oidefileNotFoundMessage(workspace, search.candidates));
 }
 function readOidefile(path) {
   try {
     return parseOidefile(readFileSync(path, "utf8"));
   } catch (cause) {
-    throw new Error(`cannot read ${path}: ${errorDetail(cause)}`, { cause });
+    throw new Error(cannotRead(path, cause), { cause });
   }
 }
 function writeWorkspaceFile(workspace, rel, content) {
@@ -352,5 +425,5 @@ function writeWorkspaceFile(workspace, rel, content) {
   writeFileSync(dest, content);
 }
 main().catch((err) => {
-  setFailed(err instanceof Error ? err.message : String(err));
+  setFailed(errorText(err));
 });

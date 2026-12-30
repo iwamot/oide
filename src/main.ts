@@ -1,158 +1,154 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getInput, info, notice, setFailed, warning } from "./actions.ts";
-import { skipReason } from "./contents.ts";
-import { errorDetail } from "./error-detail.ts";
+import { skipReason } from "./contents_logic.ts";
+import { cannotRead, errorText } from "./error-detail_logic.ts";
 import { isSourceReadable, readSourceFile } from "./github.ts";
 import {
-  oidefileCandidates,
   oidefileNotFoundMessage,
+  oidefileSearch,
   parseOidefile,
-} from "./oidefile.ts";
-import { isUnsafePath } from "./path-safety.ts";
-import { isSelfEntry, isSelfListed, shouldSelfSkip } from "./plan.ts";
+} from "./oidefile_logic.ts";
+import { isUnsafePath } from "./path-safety_logic.ts";
+import {
+  countPulls,
+  doneMessage,
+  fetchingMessage,
+  isNothingPulled,
+  isSelfListed,
+  type PullKind,
+  planPull,
+  pulledMessage,
+  selfSkipMessage,
+  shouldSelfSkip,
+  workspaceDir,
+} from "./plan_logic.ts";
 import {
   parseSources,
   type Source,
   unreadableSourceMessage,
-} from "./source.ts";
-
-type PullResult =
-  { ok: true; pulled: number; skipped: number } | { ok: false; error: string };
+} from "./source_logic.ts";
 
 async function main(): Promise<void> {
   const parsed = parseSources(getInput("sources"));
   if (!parsed.ok) {
-    setFailed(parsed.error);
-    return;
+    throw new Error(parsed.error);
   }
 
-  const workspace = process.env.GITHUB_WORKSPACE ?? process.cwd();
+  const workspace = workspaceDir(process.env.GITHUB_WORKSPACE, process.cwd());
   const token = getInput("token");
 
-  let pulled = 0;
-  let skipped = 0;
+  const kinds: PullKind[][] = [];
   for (const source of parsed.sources) {
-    const result = await pullSource(source, workspace, token);
-    if (!result.ok) {
-      setFailed(result.error);
-      return;
-    }
-    pulled += result.pulled;
-    skipped += result.skipped;
+    kinds.push(await pullSource(source, workspace, token));
   }
-
-  info(`Done. pulled=${pulled}, skipped=${skipped}`);
+  info(doneMessage(countPulls(kinds.flat())));
 }
 
+/** What became of each file the source's Oidefile lists. */
 async function pullSource(
   source: Source,
   workspace: string,
   token: string,
-): Promise<PullResult> {
-  const { repo: sourceRepo, ref: sourceRef } = source;
-
-  if (shouldSelfSkip(process.env.GITHUB_REPOSITORY, sourceRepo)) {
-    notice(`source equals github.repository (${sourceRepo}); self-skip`);
-    return { ok: true, pulled: 0, skipped: 0 };
+): Promise<PullKind[]> {
+  const { repo, ref } = source;
+  if (shouldSelfSkip(process.env.GITHUB_REPOSITORY, repo)) {
+    notice(selfSkipMessage(repo));
+    return [];
   }
 
-  const oidefileRel = resolveOidefile(workspace, source.oidefile);
-  if (!oidefileRel.ok) {
-    return oidefileRel;
-  }
-
-  const initial = readOidefile(join(workspace, oidefileRel.path));
-
-  info(`Fetching ${sourceRepo} @ ${sourceRef} (${oidefileRel.path}) ...`);
-
-  let pulled = 0;
-  let skipped = 0;
-  let oidefilePulled = false;
-  let authoritative = initial;
+  const oidefile = findOidefile(workspace, source.oidefile);
+  const listed = readOidefile(join(workspace, oidefile));
+  info(fetchingMessage(repo, ref, oidefile));
 
   // Self-listing: pull source's Oidefile first and re-read for an
   // authoritative list, so file additions on the source side propagate in a
   // single run. The self entry is the path this source's Oidefile was read
   // from, so source must keep its own at that same path for this to fire.
-  if (isSelfListed(initial, oidefileRel.path)) {
-    const result = await readSourceFile(
-      sourceRepo,
-      sourceRef,
-      oidefileRel.path,
-      token,
-    );
-    if (result.kind === "file") {
-      writeWorkspaceFile(workspace, oidefileRel.path, result.content);
-      info(`  pulled: ${oidefileRel.path}`);
-      pulled++;
-      oidefilePulled = true;
-      authoritative = parseOidefile(result.content.toString("utf8"));
-    }
+  const pulledList = isSelfListed(listed, oidefile)
+    ? await pullOidefile(source, workspace, token, oidefile)
+    : null;
+
+  const plan = planPull(listed, pulledList, oidefile);
+  const kinds = [...plan.kinds];
+  for (const entry of plan.entries) {
+    kinds.push(await pullEntry(source, workspace, token, entry));
   }
 
-  for (const entry of authoritative) {
-    if (oidefilePulled && isSelfEntry(entry, oidefileRel.path)) {
-      continue;
-    }
-
-    // An invalid path is never requested.
-    const result = isUnsafePath(entry)
-      ? { kind: "invalid" as const }
-      : await readSourceFile(sourceRepo, sourceRef, entry, token);
-    if (result.kind !== "file") {
-      warning(skipReason(entry, result.kind));
-      skipped++;
-      continue;
-    }
-
-    writeWorkspaceFile(workspace, entry, result.content);
-    info(`  pulled: ${entry}`);
-    pulled++;
+  if (isNothingPulled(countPulls(kinds))) {
+    await requireReadable(source, token);
   }
-
-  // A pulled file has shown that the source is there.
-  if (
-    pulled === 0 &&
-    skipped > 0 &&
-    !(await isSourceReadable(sourceRepo, sourceRef, token))
-  ) {
-    return { ok: false, error: unreadableSourceMessage(sourceRepo, sourceRef) };
-  }
-
-  return { ok: true, pulled, skipped };
+  return kinds;
 }
 
-type ResolvedOidefile =
-  { ok: true; path: string } | { ok: false; error: string };
+async function requireReadable(
+  { repo, ref }: Source,
+  token: string,
+): Promise<void> {
+  if (!(await isSourceReadable(repo, ref, token))) {
+    throw new Error(unreadableSourceMessage(repo, ref));
+  }
+}
+
+/** The entries of the source's own Oidefile, or null when it has none. */
+async function pullOidefile(
+  { repo, ref }: Source,
+  workspace: string,
+  token: string,
+  oidefile: string,
+): Promise<string[] | null> {
+  const result = await readSourceFile(repo, ref, oidefile, token);
+  if (result.kind !== "file") {
+    return null;
+  }
+  writeWorkspaceFile(workspace, oidefile, result.content);
+  info(pulledMessage(oidefile));
+  return parseOidefile(result.content.toString("utf8"));
+}
+
+async function pullEntry(
+  { repo, ref }: Source,
+  workspace: string,
+  token: string,
+  entry: string,
+): Promise<PullKind> {
+  // An invalid path is never requested.
+  if (isUnsafePath(entry)) {
+    warning(skipReason(entry, "invalid"));
+    return "invalid";
+  }
+  const result = await readSourceFile(repo, ref, entry, token);
+  if (result.kind !== "file") {
+    warning(skipReason(entry, result.kind));
+    return result.kind;
+  }
+  writeWorkspaceFile(workspace, entry, result.content);
+  info(pulledMessage(entry));
+  return result.kind;
+}
 
 /**
  * Locate the Oidefile for one source: the path it named, or the first
  * candidate present when it named none.
  */
-function resolveOidefile(
-  workspace: string,
-  named: string | null,
-): ResolvedOidefile {
-  if (named !== null && isUnsafePath(named)) {
-    return { ok: false, error: `invalid Oidefile path: ${named}` };
+function findOidefile(workspace: string, named: string | null): string {
+  const search = oidefileSearch(named);
+  if (!search.ok) {
+    throw new Error(search.error);
   }
-
-  const candidates = oidefileCandidates(named);
-  const path = candidates.find((candidate) =>
-    existsSync(join(workspace, candidate)),
-  );
-  return path === undefined
-    ? { ok: false, error: oidefileNotFoundMessage(workspace, candidates) }
-    : { ok: true, path };
+  for (const candidate of search.candidates) {
+    if (existsSync(join(workspace, candidate))) {
+      return candidate;
+    }
+  }
+  throw new Error(oidefileNotFoundMessage(workspace, search.candidates));
 }
 
-/** Node's error for a directory does not name what was read. */
 function readOidefile(path: string): string[] {
   try {
     return parseOidefile(readFileSync(path, "utf8"));
   } catch (cause) {
-    throw new Error(`cannot read ${path}: ${errorDetail(cause)}`, { cause });
+    throw new Error(cannotRead(path, cause), { cause });
   }
 }
 
@@ -167,5 +163,5 @@ function writeWorkspaceFile(
 }
 
 main().catch((err: unknown) => {
-  setFailed(err instanceof Error ? err.message : String(err));
+  setFailed(errorText(err));
 });

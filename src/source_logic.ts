@@ -41,37 +41,25 @@ export function parseSources(input: string): ParsedSources {
   return { ok: true, sources };
 }
 
-/**
- * Parse one `sources` line (`org/repo@ref` or `org/repo@ref Oidefile`).
- * The ref is everything after the first `@`: a repository's name cannot
- * hold one, while a tag can, as in `@scope/package@1.0.0`. The repo half
- * must be `owner/name` with both sides present.
- */
+/** Parse one `sources` line (`org/repo@ref` or `org/repo@ref Oidefile`). */
 export function parseSource(line: string): ParsedSource {
-  const fields = line.split(/\s+/).filter((field) => field.length > 0);
-  const target = fields[0];
-  if (target === undefined || fields.length > 2) {
-    return formatError(line);
-  }
-  const oidefile = fields[1] ?? null;
+  const [text = "", oidefile = null, ...extra] = line.trim().split(/\s+/);
+  const target = parseTarget(text);
+  return target === null || extra.length > 0
+    ? formatError(line)
+    : { ok: true, ...target, oidefile };
+}
 
-  const at = target.indexOf("@");
-  if (at === -1) {
-    return formatError(line);
-  }
-
-  const repo = target.slice(0, at);
-  const ref = target.slice(at + 1);
-  if (!repo || !ref) {
-    return formatError(line);
-  }
-
-  const slash = repo.indexOf("/");
-  if (slash <= 0 || slash === repo.length - 1) {
-    return formatError(line);
-  }
-
-  return { ok: true, repo, ref, oidefile };
+/**
+ * Parse `org/repo@ref`, or null when a part of it is missing. The ref is
+ * everything after the first `@`: a repository's name cannot hold one, while
+ * a tag can, as in `@scope/package@1.0.0`.
+ */
+export function parseTarget(
+  target: string,
+): { repo: string; ref: string } | null {
+  const [, repo, ref] = /^([^/@]+\/[^@]+)@(.+)$/.exec(target) ?? [];
+  return repo === undefined || ref === undefined ? null : { repo, ref };
 }
 
 /** The error for a source line that cannot be read. */
@@ -90,10 +78,4 @@ export function unreadableSourceMessage(repo: string, ref: string): string {
     `cannot read ${repo}@${ref}: the repository or the ref does not exist,` +
     " or the token has no access to it"
   );
-}
-
-/** Split an `owner/name` repo slug for the GitHub API. */
-export function splitRepo(repo: string): { owner: string; name: string } {
-  const slash = repo.indexOf("/");
-  return { owner: repo.slice(0, slash), name: repo.slice(slash + 1) };
 }
