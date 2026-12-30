@@ -10,7 +10,7 @@ workflows:
     '.github/workflows/oide.yml': []
     '.github/workflows/release.yml': []
     '.github/workflows/renovate.yml': []
-    '.github/workflows/self-test-e2e.yml':
+    '.github/workflows/self-test.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c'
     '.github/workflows/validate.yml': []
