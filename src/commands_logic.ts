@@ -2,13 +2,14 @@
 
 /**
  * An action input among the environment variables, mirroring `core.getInput`
- * (env lookup + trim). One that is not set is empty.
+ * (env lookup + trim). The runner writes a space in the name as an underscore.
+ * One that is not set is empty.
  */
 export function inputValue(
   env: Readonly<Record<string, string | undefined>>,
   name: string,
 ): string {
-  return (env[`INPUT_${name.toUpperCase()}`] ?? "").trim();
+  return (env[`INPUT_${name.replaceAll(" ", "_").toUpperCase()}`] ?? "").trim();
 }
 
 export function escapeData(value: string): string {

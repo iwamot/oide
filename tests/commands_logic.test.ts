@@ -1,13 +1,15 @@
 import { expect, test } from "bun:test";
 import { annotation, escapeData, inputValue } from "../src/commands_logic.ts";
 
-// The runner upper-cases the name of an input and keeps the rest of it.
+// The runner upper-cases the name of an input and writes its spaces as
+// underscores.
 test.each<
   [env: Record<string, string | undefined>, name: string, want: string]
 >([
   [{ INPUT_SOURCES: "org/repo@v1" }, "sources", "org/repo@v1"],
   [{ INPUT_TOKEN: "t", INPUT_SOURCES: "s" }, "Token", "t"],
   [{ "INPUT_MY-INPUT": "a b" }, "my-input", "a b"],
+  [{ INPUT_MY_OWN_INPUT: "x" }, "my own input", "x"],
   [{ INPUT_SOURCES: " \n a\nb\t\r\n" }, "sources", "a\nb"],
   [{ INPUT_SOURCES: "資料" }, "sources", "資料"],
   [{ INPUT_SOURCES: " " }, "sources", ""],
