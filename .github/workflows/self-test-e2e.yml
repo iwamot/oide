@@ -45,6 +45,18 @@ jobs:
           GITHUB_WORKSPACE="$workdir" node dist/index.js
           test -f "$workdir/README.md"
 
+      - name: Pull what the source lists when the Oidefile lists itself
+        env:
+          INPUT_SOURCES: iwamot/repo-template@main
+          INPUT_TOKEN: ${{ github.token }}
+        run: |
+          workdir=$(mktemp -d)
+          mkdir -p "$workdir/.github"
+          echo ".github/Oidefile" > "$workdir/.github/Oidefile"
+          GITHUB_WORKSPACE="$workdir" node dist/index.js
+          grep -qx "SECURITY.md" "$workdir/.github/Oidefile"
+          test -f "$workdir/SECURITY.md"
+
       - name: Discover Oidefile under .github/
         env:
           INPUT_SOURCES: iwamot/oide-fixture-public@main
