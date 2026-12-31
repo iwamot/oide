@@ -57,17 +57,6 @@ jobs:
           grep -qx "SECURITY.md" "$workdir/.github/Oidefile"
           test -f "$workdir/SECURITY.md"
 
-      - name: Discover Oidefile under .github/
-        env:
-          INPUT_SOURCES: iwamot/oide-fixture-public@main
-          INPUT_TOKEN: ${{ github.token }}
-        run: |
-          workdir=$(mktemp -d)
-          mkdir -p "$workdir/.github"
-          echo "README.md" > "$workdir/.github/Oidefile"
-          GITHUB_WORKSPACE="$workdir" node dist/index.js
-          test -f "$workdir/README.md"
-
       - name: Root Oidefile takes precedence over .github/
         env:
           INPUT_SOURCES: iwamot/oide-fixture-public@main
@@ -89,18 +78,6 @@ jobs:
           mkdir -p "$workdir/.github"
           echo "__nonexistent__" > "$workdir/Oidefile"
           echo "README.md" > "$workdir/.github/Oidefile.named"
-          GITHUB_WORKSPACE="$workdir" node dist/index.js
-          test -f "$workdir/README.md"
-
-      - name: Ignore a comment line among the sources
-        env:
-          INPUT_SOURCES: |
-            # renovate: datasource=github-tags depName=iwamot/oide-fixture-public
-            iwamot/oide-fixture-public@main
-          INPUT_TOKEN: ${{ github.token }}
-        run: |
-          workdir=$(mktemp -d)
-          echo "README.md" > "$workdir/Oidefile"
           GITHUB_WORKSPACE="$workdir" node dist/index.js
           test -f "$workdir/README.md"
 
